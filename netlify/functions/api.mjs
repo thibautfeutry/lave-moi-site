@@ -4,6 +4,8 @@ import { getDatabase } from '@netlify/database'
 import { admin } from '@netlify/identity'
 import { requireUser, HttpError, ROLES } from '../shared/auth.mjs'
 import { json, readJson, handleError, str, num, bool } from '../shared/http.mjs'
+import { atelierRoutes } from '../shared/atelier.mjs'
+import { crmRoutes } from '../shared/crm.mjs'
 
 const { sql } = getDatabase()
 
@@ -192,26 +194,36 @@ async function journal(url) {
 }
 
 // ---------- Routeur ----------
+// Chaque route : [méthode, segments attendus (texte exact ou RegExp), traitement(req, url, segments)].
+const N = /^\d+$/
+const ROUTES = [
+  ['GET', ['me'], () => me()],
+  ['GET', ['referentiels'], () => referentiels()],
+  ['POST', ['articles'], (req) => createArticle(req)],
+  ['PUT', ['articles', /^[A-Za-z]\d{2}$/], (req, url, p) => updateArticle(req, p[1].toUpperCase())],
+  ['PUT', ['programmes', /^[A-Za-z]\d$/], (req, url, p) => updateProgramme(req, p[1].toUpperCase())],
+  ['GET', ['clients'], () => listClients()],
+  ['POST', ['clients'], (req) => saveClient(req, null)],
+  ['PUT', ['clients', N], (req, url, p) => saveClient(req, Number(p[1]))],
+  ['GET', ['utilisateurs'], () => listUtilisateurs()],
+  ['POST', ['utilisateurs'], (req) => inviteUtilisateur(req)],
+  ['PUT', ['utilisateurs', /^[0-9a-f-]{36}$/i], (req, url, p) => updateUtilisateur(req, p[1])],
+  ['DELETE', ['utilisateurs', /^[0-9a-f-]{36}$/i], (req, url, p) => deleteUtilisateur(p[1])],
+  ['GET', ['journal'], (req, url) => journal(url)],
+  ...atelierRoutes(sql, log),
+  ...crmRoutes(sql, log),
+]
+
+const match = (pattern, parts) =>
+  pattern.length === parts.length && pattern.every((seg, i) => (seg instanceof RegExp ? seg.test(parts[i]) : seg === parts[i]))
+
 export default async (req) => {
   const url = new URL(req.url)
   const parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean).map(decodeURIComponent)
-  const [res, id] = parts
-  const m = req.method
+  const route = ROUTES.find(([m, pattern]) => m === req.method && match(pattern, parts))
+  if (!route) return json({ error: 'Route inconnue.' }, 404)
   try {
-    if (res === 'me' && m === 'GET') return await me()
-    if (res === 'referentiels' && m === 'GET') return await referentiels()
-    if (res === 'articles' && m === 'POST' && !id) return await createArticle(req)
-    if (res === 'articles' && m === 'PUT' && id) return await updateArticle(req, id.toUpperCase())
-    if (res === 'programmes' && m === 'PUT' && id) return await updateProgramme(req, id.toUpperCase())
-    if (res === 'clients' && m === 'GET' && !id) return await listClients()
-    if (res === 'clients' && m === 'POST' && !id) return await saveClient(req, null)
-    if (res === 'clients' && m === 'PUT' && /^\d+$/.test(id ?? '')) return await saveClient(req, Number(id))
-    if (res === 'utilisateurs' && m === 'GET' && !id) return await listUtilisateurs()
-    if (res === 'utilisateurs' && m === 'POST' && !id) return await inviteUtilisateur(req)
-    if (res === 'utilisateurs' && m === 'PUT' && id) return await updateUtilisateur(req, id)
-    if (res === 'utilisateurs' && m === 'DELETE' && id) return await deleteUtilisateur(id)
-    if (res === 'journal' && m === 'GET') return await journal(url)
-    return json({ error: 'Route inconnue.' }, 404)
+    return await route[2](req, url, parts)
   } catch (err) {
     return handleError(err)
   }

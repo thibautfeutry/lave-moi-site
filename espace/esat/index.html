@@ -14,41 +14,165 @@
   <div class="user" data-user></div>
 </header>
 <main class="wrap">
+  <nav class="tabs" id="tabs">
+    <button data-tab="jour" class="on grosbtn">Aujourd'hui</button>
+    <button data-tab="protocoles" class="grosbtn">Protocoles</button>
+    <button data-tab="stock" class="grosbtn">Stock</button>
+  </nav>
   <div class="msg err hidden" id="err"></div>
 
-  <section id="liste">
-    <h1>Protocoles de lavage</h1>
-    <p class="muted" style="font-size:1.1rem">Touchez un contenant pour voir comment le laver.</p>
-    <div class="tuiles" id="tuiles"></div>
-    <div class="card" style="margin-top:24px">
-      <h3>Bientôt sur cet écran</h3>
-      <p class="muted">Le planning du jour, la check-list du matin et la saisie des lavages et des expéditions.</p>
+  <!-- AUJOURD'HUI -->
+  <section id="v-jour">
+    <h1 id="titre-jour"></h1>
+    <div id="checklist" class="card hidden">
+      <h2>Check-list du matin</h2>
+      <p class="muted" style="font-size:1.1rem">Cochez chaque point. La saisie s'ouvre quand tout est coché.</p>
+      <div id="items"></div>
+      <label for="moniteur-cl">Moniteur ou monitrice</label>
+      <input id="moniteur-cl" list="dl-moniteurs" autocomplete="off" style="font-size:1.15rem">
+      <label for="remarque-cl">Remarque (facultatif)</label>
+      <input id="remarque-cl" style="font-size:1.15rem">
+      <div class="actions"><button class="btn grosbtn" id="valider-cl" disabled>Valider la check-list</button></div>
+    </div>
+    <div id="saisie" class="hidden">
+      <div class="ok-banner" id="cl-ok"></div>
+      <div class="toolbar"><h2>Lavages du jour</h2><button class="btn orange grosbtn" id="add-lot">+ Lot non prévu</button></div>
+      <div id="lots"></div>
+      <div class="toolbar" style="margin-top:28px"><h2>Expéditions du jour</h2><button class="btn grosbtn" id="add-exp">+ Expédition</button></div>
+      <div id="exps"></div>
     </div>
   </section>
 
-  <section id="fiche" class="hidden">
-    <button class="btn sec" id="retour">← Tous les contenants</button>
-    <div class="card" style="margin-top:16px">
-      <h1 id="f-titre"></h1>
-      <ol class="etapes" id="f-etapes"></ol>
-      <div id="f-prog"></div>
-      <div id="f-consignes"></div>
+  <!-- PROTOCOLES -->
+  <section id="v-protocoles" class="hidden">
+    <div id="liste">
+      <p class="muted" style="font-size:1.1rem">Touchez un contenant pour voir comment le laver.</p>
+      <div class="tuiles" id="tuiles"></div>
+    </div>
+    <div id="fiche" class="hidden">
+      <button class="btn sec" id="retour">← Tous les contenants</button>
+      <div class="card" style="margin-top:16px">
+        <h1 id="f-titre"></h1>
+        <ol class="etapes" id="f-etapes"></ol>
+        <div id="f-prog"></div>
+        <div id="f-consignes"></div>
+      </div>
     </div>
   </section>
+
+  <!-- STOCK -->
+  <section id="v-stock" class="hidden">
+    <div class="card"><h2>Contenants lavés prêts à partir</h2><div id="stock"></div></div>
+  </section>
+  <datalist id="dl-moniteurs"></datalist>
 </main>
 <script type="module">
-import { guard, api, esc, $ } from '/espace/assets/espace.js'
+import { guard, api, esc, $, modal, fmtJour, nb, fmtDate } from '/espace/assets/espace.js'
 
 await guard('esat')
-let ref
-try { ref = await api('referentiels') } catch (x) { $('#err').textContent = x.message; $('#err').classList.remove('hidden'); throw x }
-const articles = ref.articles.filter((a) => a.actif)
+const showErr = (m) => { $('#err').textContent = m; $('#err').classList.toggle('hidden', !m) }
+let ref, jour, expsDuJour = []
+const article = (c) => ref.articles.find((a) => a.code === c)
+const programme = (c) => ref.programmes.find((p) => p.code === c)
 
-$('#tuiles').innerHTML = articles.map((a) => `<button class="tuile" data-code="${esc(a.code)}"><div class="code">${esc(a.code)}</div><div class="lib">${esc(a.libelle)}</div></button>`).join('')
+// ---------- Aujourd'hui ----------
+async function chargerJour() {
+  showErr('')
+  ;[ref, jour] = await Promise.all([api('referentiels'), api('atelier/jour')])
+  expsDuJour = await api(`expeditions?from=${jour.date}&to=${jour.date}`)
+  $('#titre-jour').textContent = fmtJour(jour.date)
+  $('#dl-moniteurs').innerHTML = jour.moniteurs.map((m) => `<option value="${esc(m)}">`).join('')
+  const v = jour.checklist.validation
+  $('#checklist').classList.toggle('hidden', !!v)
+  $('#saisie').classList.toggle('hidden', !v)
+  if (!v) return afficherChecklist()
+  $('#cl-ok').innerHTML = `✓ Check-list validée à ${new Date(v.valide_le).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}${v.moniteur ? ' par ' + esc(v.moniteur) : ''}`
+  afficherLots(); afficherExps()
+}
 
+function afficherChecklist() {
+  let cat = ''
+  $('#items').innerHTML = jour.checklist.items.map((i) => {
+    const h = i.categorie !== cat ? `<div class="cat">${esc((cat = i.categorie))}</div>` : ''
+    return `${h}<label class="check"><input type="checkbox" value="${i.id}">${esc(i.libelle)}</label>`
+  }).join('')
+  const maj = () => {
+    const boxes = [...document.querySelectorAll('#items input')]
+    boxes.forEach((b) => b.closest('.check').classList.toggle('ok', b.checked))
+    $('#valider-cl').disabled = !boxes.every((b) => b.checked) || !$('#moniteur-cl').value.trim()
+  }
+  $('#items').onchange = maj; $('#moniteur-cl').oninput = maj; maj()
+}
+$('#valider-cl').onclick = async () => {
+  $('#valider-cl').disabled = true
+  try {
+    await api('atelier/checklist', { method: 'POST', body: {
+      items: [...document.querySelectorAll('#items input:checked')].map((b) => Number(b.value)),
+      moniteur: $('#moniteur-cl').value, remarque: $('#remarque-cl').value } })
+    await chargerJour()
+  } catch (x) { showErr(x.message); $('#valider-cl').disabled = false }
+}
+
+function afficherLots() {
+  const lots = jour.lots
+  $('#lots').innerHTML = lots.length ? lots.map((l) => {
+    const p = programme(l.programme_code), fait = l.statut === 'fait'
+    const detail = fait
+      ? `<b>${nb(l.qte_realisee)} lavés</b> · ${nb(l.nb_rebuts)} rebuts · ${nb(l.nb_preleves)} prélevés`
+      : `Prévu : <b>${l.qte_prevue != null ? nb(l.qte_prevue) : '?'}</b>${p ? ' · ' + esc(p.nom) : ''}`
+    return `<div class="lot ${fait ? 'fait' : ''}"><div class="code">${esc(l.article_code)}</div>
+      <div class="info">${esc(l.article_libelle)}<small>${detail}${l.produit_contenu ? ' · ' + esc(l.produit_contenu) : ''} · lot ${esc(l.numero)}</small></div>
+      <button class="btn ${fait ? 'sec' : ''} grosbtn" data-lot="${l.id}">${fait ? 'Corriger' : 'Saisir'}</button></div>`
+  }).join('') : '<p class="muted" style="font-size:1.1rem">Aucun lavage prévu aujourd\'hui.</p>'
+}
+$('#lots').onclick = (e) => {
+  const b = e.target.closest('[data-lot]'); if (!b) return
+  saisirLot(jour.lots.find((l) => String(l.id) === b.dataset.lot))
+}
+function saisirLot(l) {
+  modal(`${l.article_code} · ${l.article_libelle}`, [
+    { name: 'qte_realisee', label: 'Combien de contenants lavés ?', type: 'stepper', value: l.qte_realisee ?? l.qte_prevue ?? '', required: true },
+    { name: 'nb_rebuts', label: 'Combien de rebuts (cassés, abîmés) ?', type: 'stepper', value: l.nb_rebuts ?? 0 },
+    { name: 'nb_preleves', label: 'Combien prélevés pour contrôle ?', type: 'stepper', value: l.nb_preleves ?? 0 },
+    { name: 'moniteur', label: 'Moniteur ou monitrice', list: 'dl-ms', value: l.moniteur ?? jour.checklist.validation?.moniteur ?? '' },
+    { name: 'commentaire', label: 'Commentaire', type: 'textarea', value: l.commentaire ?? '' },
+  ], async (d) => { await api(`lots/${l.id}/realisation`, { method: 'POST', body: d }); await chargerJour() },
+  { okLabel: 'Valider', datalists: { 'dl-ms': jour.moniteurs } })
+}
+$('#add-lot').onclick = () => {
+  const dejaFaits = new Set(jour.lots.map((l) => l.article_code))
+  const choix = ref.articles.filter((a) => a.actif && !dejaFaits.has(a.code))
+  modal('Nouveau lot', [
+    { name: 'article_code', label: 'Contenant', type: 'select', options: choix.map((a) => [a.code, `${a.code} · ${a.libelle}`]), required: true },
+    { name: 'produit_contenu', label: 'Produit contenu avant', type: 'select', options: [['', '—'], ...ref.produits.map((p) => [p, p])] },
+  ], async (d) => {
+    const lot = await api('lots', { method: 'POST', body: { ...d, date_lot: jour.date } })
+    await chargerJour()
+    saisirLot({ ...lot, article_libelle: article(lot.article_code).libelle })
+  }, { okLabel: 'Continuer' })
+}
+
+function afficherExps() {
+  $('#exps').innerHTML = expsDuJour.length ? `<table><tbody>${expsDuJour.map((e) => `<tr><td><b>${esc(e.article_code)}</b> ${esc(e.article_libelle)}</td><td>${esc(e.client_nom)}</td><td><b>${nb(e.quantite)}</b></td></tr>`).join('')}</tbody></table>`
+    : '<p class="muted" style="font-size:1.1rem">Aucune expédition saisie aujourd\'hui.</p>'
+}
+$('#add-exp').onclick = () => {
+  const dispo = Object.fromEntries(jour.stock.map((s) => [s.article_code, Number(s.disponible)]))
+  modal('Nouvelle expédition', [
+    { name: 'client_id', label: 'Client', type: 'select', options: [['', '— choisir —'], ...jour.clients.map((c) => [c.id, c.nom])], required: true },
+    { name: 'article_code', label: 'Contenant', type: 'select', options: ref.articles.filter((a) => a.actif).map((a) => [a.code, `${a.code} · ${a.libelle} (stock : ${nb(dispo[a.code] ?? 0)})`]), required: true },
+    { name: 'quantite', label: 'Combien de contenants expédiés ?', type: 'stepper', required: true },
+    { name: 'commentaire', label: 'Commentaire', type: 'textarea' },
+  ], async (d) => { await api('expeditions', { method: 'POST', body: d }); await chargerJour() }, { okLabel: 'Valider' })
+}
+
+// ---------- Protocoles ----------
+function afficherProtocoles() {
+  const articles = ref.articles.filter((a) => a.actif)
+  $('#tuiles').innerHTML = articles.map((a) => `<button class="tuile" data-code="${esc(a.code)}"><div class="code">${esc(a.code)}</div><div class="lib">${esc(a.libelle)}</div></button>`).join('')
+}
 function ouvrir(code) {
-  const a = articles.find((x) => x.code === code)
-  const p = ref.programmes.find((x) => x.code === a.programme_code)
+  const a = article(code), p = programme(a.programme_code)
   $('#f-titre').textContent = `${a.code} · ${a.libelle}`
   const etapes = []
   if (a.bain_prelavage) etapes.push(`Prélavage : bain <b>${esc(a.bain_prelavage)}</b>`)
@@ -62,8 +186,26 @@ function ouvrir(code) {
   $('#f-consignes').innerHTML = a.consignes ? `<h3 style="margin-top:20px">À savoir</h3><p style="font-size:1.15rem;white-space:pre-line">${esc(a.consignes)}</p>` : ''
   $('#liste').classList.add('hidden'); $('#fiche').classList.remove('hidden'); scrollTo(0, 0)
 }
-$('#tuiles').addEventListener('click', (e) => { const b = e.target.closest('[data-code]'); if (b) ouvrir(b.dataset.code) })
+$('#tuiles').onclick = (e) => { const b = e.target.closest('[data-code]'); if (b) ouvrir(b.dataset.code) }
 $('#retour').onclick = () => { $('#fiche').classList.add('hidden'); $('#liste').classList.remove('hidden') }
+
+// ---------- Stock ----------
+async function afficherStock() {
+  const stock = (await api('stock')).filter((s) => Number(s.lave_net) || Number(s.expedie))
+  $('#stock').innerHTML = stock.length ? `<table><thead><tr><th>Contenant</th><th>Disponibles</th></tr></thead><tbody>${stock.map((s) =>
+    `<tr><td><b>${esc(s.article_code)}</b> ${esc(s.libelle)}</td><td style="font-size:1.3rem" class="${Number(s.disponible) < 0 ? 'neg' : ''}"><b>${nb(s.disponible)}</b></td></tr>`).join('')}</tbody></table>`
+    : '<p class="muted">Pas encore de contenants lavés enregistrés.</p>'
+}
+
+// ---------- Onglets ----------
+const vues = { jour: chargerJour, protocoles: async () => afficherProtocoles(), stock: afficherStock }
+async function aller(t) {
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t))
+  Object.keys(vues).forEach((k) => $('#v-' + k).classList.toggle('hidden', k !== t))
+  try { await vues[t]() } catch (x) { showErr(x.message) }
+}
+$('#tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) aller(b.dataset.tab) }
+await aller('jour')
 </script>
 </body>
 </html>

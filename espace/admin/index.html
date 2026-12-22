@@ -15,9 +15,14 @@
 </header>
 <main class="wrap">
   <nav class="tabs" id="tabs">
-    <button data-tab="articles" class="on">Articles &amp; protocoles</button>
+    <button data-tab="planning" class="on">Planning</button>
+    <button data-tab="production">Production</button>
+    <button data-tab="expeditions">Expéditions &amp; stock</button>
+    <button data-tab="crm">CRM</button>
+    <button data-tab="articles">Articles &amp; protocoles</button>
     <button data-tab="programmes">Programmes</button>
     <button data-tab="clients">Clients</button>
+    <button data-tab="checklist">Check-lists</button>
     <button data-tab="utilisateurs">Comptes</button>
     <button data-tab="journal">Journal</button>
     <a class="btn sec small" href="/espace/esat/" style="margin-left:auto">Voir l'écran ESAT</a>
@@ -26,48 +31,21 @@
   <section class="card" id="view"><p class="muted">Chargement…</p></section>
 </main>
 
-<dialog id="dlg"><form method="dialog" id="dlg-form"><h2 id="dlg-titre"></h2><div id="dlg-body"></div>
-  <div class="msg err hidden" id="dlg-err"></div>
-  <div class="actions"><button class="btn sec" value="cancel" formnovalidate>Annuler</button><button class="btn" id="dlg-ok" value="ok">Enregistrer</button></div>
-</form></dialog>
+
 
 <script type="module">
-import { guard, api, esc, $, fmtDate } from '/espace/assets/espace.js'
+import { guard, api, esc, $, fmtDate, modal as baseModal, jourIso, fmtJour, nb, euros } from '/espace/assets/espace.js'
+import { atelierTabs } from '/espace/assets/admin-atelier.js'
+import { crmTab } from '/espace/assets/admin-crm.js'
 
 const me = await guard('admin')
 let ref = { programmes: [], articles: [], produits: [] }
 let clients = []
 const view = $('#view')
+// Après chaque enregistrement, l'onglet courant est rechargé.
+const modal = (t, f, save, o = {}) => baseModal(t, f, async (d) => { await save(d); await render() },
+  { ...o, onDelete: o.onDelete && (async () => { await o.onDelete(); await render() }) })
 const showErr = (m) => { $('#err').textContent = m; $('#err').classList.toggle('hidden', !m) }
-
-// ---- Formulaire modal générique ----
-// fields : [{ name, label, type: text|number|textarea|select|checkbox, options:[[v,l]], value, required, help }]
-function modal(titre, fields, onSave) {
-  $('#dlg-titre').textContent = titre
-  $('#dlg-body').innerHTML = `<div class="row">${fields.map((f) => {
-    const id = 'f_' + f.name, v = f.value ?? ''
-    const wide = f.type === 'textarea' ? ' style="grid-column:1/-1"' : ''
-    let input
-    if (f.type === 'textarea') input = `<textarea id="${id}" name="${f.name}">${esc(v)}</textarea>`
-    else if (f.type === 'select') input = `<select id="${id}" name="${f.name}" ${f.required ? 'required' : ''}>${f.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ov) === String(v) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select>`
-    else if (f.type === 'checkbox') input = `<input id="${id}" name="${f.name}" type="checkbox" style="width:auto" ${v ? 'checked' : ''}>`
-    else input = `<input id="${id}" name="${f.name}" type="${f.type || 'text'}" step="any" value="${esc(v)}" ${f.required ? 'required' : ''} ${f.readonly ? 'readonly' : ''}>`
-    return `<div${wide}><label for="${id}">${esc(f.label)}</label>${input}${f.help ? `<small class="muted">${esc(f.help)}</small>` : ''}</div>`
-  }).join('')}</div>`
-  $('#dlg-err').classList.add('hidden')
-  const dlg = $('#dlg'), form = $('#dlg-form')
-  form.onsubmit = async (e) => {
-    if (e.submitter?.value !== 'ok') return
-    e.preventDefault()
-    const data = {}
-    fields.forEach((f) => { const el = form.elements[f.name]; data[f.name] = f.type === 'checkbox' ? el.checked : el.value })
-    $('#dlg-ok').disabled = true
-    try { await onSave(data); dlg.close(); await render() }
-    catch (x) { $('#dlg-err').textContent = x.message; $('#dlg-err').classList.remove('hidden') }
-    finally { $('#dlg-ok').disabled = false }
-  }
-  dlg.showModal()
-}
 
 const progLabel = (c) => { const p = ref.programmes.find((x) => x.code === c); return p ? `${p.nom} (cycle ${p.cycle_machine ?? '?'})` : '' }
 const ouiNon = (b) => (b ? 'Oui' : 'Non')
@@ -180,7 +158,10 @@ const tabs = {
   },
 }
 
-let current = 'articles'
+Object.assign(tabs, atelierTabs({ view, modal, api, esc, $, nb, jourIso, fmtJour, fmtDate, render: () => render() }))
+tabs.crm = crmTab({ view, modal, api, esc, $, nb, euros, fmtDate, jourIso, render: () => render() })
+
+let current = 'planning'
 async function render() {
   showErr('')
   try { await tabs[current]() } catch (x) { showErr(x.message) }

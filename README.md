@@ -22,6 +22,8 @@ Espace réservé, avec trois rôles : **admin** (Lave-moi), **esat** (compte par
 - `netlify/functions/api.mjs` : l'API `/api/*`. Chaque appel vérifie le compte (Netlify Identity) et son rôle avant de lire ou d'écrire.
 - `netlify/database/migrations/` : schéma de la base Netlify Database (Postgres), appliqué automatiquement à chaque déploiement. Ne jamais modifier une migration déjà déployée : en ajouter une nouvelle.
 - Toutes les modifications sont historisées dans la table `journal` (onglet Journal de l'admin).
+- Atelier (`netlify/shared/atelier.mjs`) : un lot = un jour + un contenant (n° AAMMJJ-CODE-01). L'atelier ne saisit que le jour même, après validation de la check-list du matin. Stock = lavés − rebuts − prélevés − expédiés, commun par contenant.
+- CRM (`netlify/shared/crm.mjs`) : organisations, interlocuteurs, historique horodaté ; chaque changement de statut est tracé automatiquement. Import CSV depuis l'onglet CRM.
 
 Le dépôt est public : **aucune donnée** (contacts, production, clients) ne doit y être commitée.
 
