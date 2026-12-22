@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Espace Lave-moi ! · Atelier</title>
+<link rel="icon" href="/assets/logo.png">
+<link rel="stylesheet" href="/espace/assets/espace.css">
+</head>
+<body>
+<header class="topbar">
+  <img src="/assets/logo.png" alt="Lave-moi !"><span class="titre">Atelier de lavage</span>
+  <div class="user" data-user></div>
+</header>
+<main class="wrap">
+  <div class="msg err hidden" id="err"></div>
+
+  <section id="liste">
+    <h1>Protocoles de lavage</h1>
+    <p class="muted" style="font-size:1.1rem">Touchez un contenant pour voir comment le laver.</p>
+    <div class="tuiles" id="tuiles"></div>
+    <div class="card" style="margin-top:24px">
+      <h3>Bientôt sur cet écran</h3>
+      <p class="muted">Le planning du jour, la check-list du matin et la saisie des lavages et des expéditions.</p>
+    </div>
+  </section>
+
+  <section id="fiche" class="hidden">
+    <button class="btn sec" id="retour">← Tous les contenants</button>
+    <div class="card" style="margin-top:16px">
+      <h1 id="f-titre"></h1>
+      <ol class="etapes" id="f-etapes"></ol>
+      <div id="f-prog"></div>
+      <div id="f-consignes"></div>
+    </div>
+  </section>
+</main>
+<script type="module">
+import { guard, api, esc, $ } from '/espace/assets/espace.js'
+
+await guard('esat')
+let ref
+try { ref = await api('referentiels') } catch (x) { $('#err').textContent = x.message; $('#err').classList.remove('hidden'); throw x }
+const articles = ref.articles.filter((a) => a.actif)
+
+$('#tuiles').innerHTML = articles.map((a) => `<button class="tuile" data-code="${esc(a.code)}"><div class="code">${esc(a.code)}</div><div class="lib">${esc(a.libelle)}</div></button>`).join('')
+
+function ouvrir(code) {
+  const a = articles.find((x) => x.code === code)
+  const p = ref.programmes.find((x) => x.code === a.programme_code)
+  $('#f-titre').textContent = `${a.code} · ${a.libelle}`
+  const etapes = []
+  if (a.bain_prelavage) etapes.push(`Prélavage : bain <b>${esc(a.bain_prelavage)}</b>`)
+  if (a.rincage_eau_claire) etapes.push('Rinçage à l\'<b>eau claire</b>')
+  if (p) etapes.push(`Laveuse : <b>${esc(p.nom)}</b><small>Cycle machine n° ${esc(p.cycle_machine)}</small>`)
+  $('#f-etapes').innerHTML = etapes.map((e) => `<li><div>${e}</div></li>`).join('')
+  $('#f-prog').innerHTML = p ? `<div class="prog">
+      <div><b>${esc(p.cycle_machine)}</b>cycle</div><div><b>${esc(p.temp_lavage)}°</b>lavage</div>
+      <div><b>${esc(p.temp_rincage)}°</b>rinçage</div><div><b>${(Math.round((p.duree_s ?? 0) / 6) / 10).toLocaleString('fr-FR')}</b>minutes</div>
+      <div><b>${Number(p.pression).toLocaleString('fr-FR')}</b>bar</div></div>` : '<p class="msg err">Aucun programme défini pour ce contenant : demandez au moniteur.</p>'
+  $('#f-consignes').innerHTML = a.consignes ? `<h3 style="margin-top:20px">À savoir</h3><p style="font-size:1.15rem;white-space:pre-line">${esc(a.consignes)}</p>` : ''
+  $('#liste').classList.add('hidden'); $('#fiche').classList.remove('hidden'); scrollTo(0, 0)
+}
+$('#tuiles').addEventListener('click', (e) => { const b = e.target.closest('[data-code]'); if (b) ouvrir(b.dataset.code) })
+$('#retour').onclick = () => { $('#fiche').classList.add('hidden'); $('#liste').classList.remove('hidden') }
+</script>
+</body>
+</html>

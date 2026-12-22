@@ -5,3 +5,24 @@
   for = "/*.html"
   [headers.values]
     Content-Type = "text/html; charset=utf-8"
+
+# ---------- Espace connecté (admin, ESAT, clients) ----------
+# Les données ne sont servies que par la fonction /api, qui vérifie le compte et le rôle.
+[[headers]]
+  for = "/espace/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+    Cache-Control = "no-cache"
+
+# Fichiers techniques du dépôt : jamais servis comme pages.
+[[redirects]]
+  from = "/netlify/*"
+  to = "/404"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/package*"
+  to = "/404"
+  status = 404
+  force = true

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Espace Lave-moi ! · Administration</title>
+<link rel="icon" href="/assets/logo.png">
+<link rel="stylesheet" href="/espace/assets/espace.css">
+</head>
+<body>
+<header class="topbar">
+  <img src="/assets/logo.png" alt="Lave-moi !"><span class="titre">Administration</span>
+  <div class="user" data-user></div>
+</header>
+<main class="wrap">
+  <nav class="tabs" id="tabs">
+    <button data-tab="articles" class="on">Articles &amp; protocoles</button>
+    <button data-tab="programmes">Programmes</button>
+    <button data-tab="clients">Clients</button>
+    <button data-tab="utilisateurs">Comptes</button>
+    <button data-tab="journal">Journal</button>
+    <a class="btn sec small" href="/espace/esat/" style="margin-left:auto">Voir l'écran ESAT</a>
+  </nav>
+  <div class="msg err hidden" id="err"></div>
+  <section class="card" id="view"><p class="muted">Chargement…</p></section>
+</main>
+
+<dialog id="dlg"><form method="dialog" id="dlg-form"><h2 id="dlg-titre"></h2><div id="dlg-body"></div>
+  <div class="msg err hidden" id="dlg-err"></div>
+  <div class="actions"><button class="btn sec" value="cancel" formnovalidate>Annuler</button><button class="btn" id="dlg-ok" value="ok">Enregistrer</button></div>
+</form></dialog>
+
+<script type="module">
+import { guard, api, esc, $, fmtDate } from '/espace/assets/espace.js'
+
+const me = await guard('admin')
+let ref = { programmes: [], articles: [], produits: [] }
+let clients = []
+const view = $('#view')
+const showErr = (m) => { $('#err').textContent = m; $('#err').classList.toggle('hidden', !m) }
+
+// ---- Formulaire modal générique ----
+// fields : [{ name, label, type: text|number|textarea|select|checkbox, options:[[v,l]], value, required, help }]
+function modal(titre, fields, onSave) {
+  $('#dlg-titre').textContent = titre
+  $('#dlg-body').innerHTML = `<div class="row">${fields.map((f) => {
+    const id = 'f_' + f.name, v = f.value ?? ''
+    const wide = f.type === 'textarea' ? ' style="grid-column:1/-1"' : ''
+    let input
+    if (f.type === 'textarea') input = `<textarea id="${id}" name="${f.name}">${esc(v)}</textarea>`
+    else if (f.type === 'select') input = `<select id="${id}" name="${f.name}" ${f.required ? 'required' : ''}>${f.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ov) === String(v) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select>`
+    else if (f.type === 'checkbox') input = `<input id="${id}" name="${f.name}" type="checkbox" style="width:auto" ${v ? 'checked' : ''}>`
+    else input = `<input id="${id}" name="${f.name}" type="${f.type || 'text'}" step="any" value="${esc(v)}" ${f.required ? 'required' : ''} ${f.readonly ? 'readonly' : ''}>`
+    return `<div${wide}><label for="${id}">${esc(f.label)}</label>${input}${f.help ? `<small class="muted">${esc(f.help)}</small>` : ''}</div>`
+  }).join('')}</div>`
+  $('#dlg-err').classList.add('hidden')
+  const dlg = $('#dlg'), form = $('#dlg-form')
+  form.onsubmit = async (e) => {
+    if (e.submitter?.value !== 'ok') return
+    e.preventDefault()
+    const data = {}
+    fields.forEach((f) => { const el = form.elements[f.name]; data[f.name] = f.type === 'checkbox' ? el.checked : el.value })
+    $('#dlg-ok').disabled = true
+    try { await onSave(data); dlg.close(); await render() }
+    catch (x) { $('#dlg-err').textContent = x.message; $('#dlg-err').classList.remove('hidden') }
+    finally { $('#dlg-ok').disabled = false }
+  }
+  dlg.showModal()
+}
+
+const progLabel = (c) => { const p = ref.programmes.find((x) => x.code === c); return p ? `${p.nom} (cycle ${p.cycle_machine ?? '?'})` : '' }
+const ouiNon = (b) => (b ? 'Oui' : 'Non')
+
+// ---- Onglets ----
+const tabs = {
+  async articles() {
+    ref = await api('referentiels')
+    const progOpts = [['', '—'], ...ref.programmes.map((p) => [p.code, p.nom])]
+    const form = (a = {}) => [
+      { name: 'code', label: 'Code', value: a.code, required: true, readonly: !!a.code, help: 'Lettre + 2 chiffres, ex. B07' },
+      { name: 'libelle', label: 'Libellé', value: a.libelle, required: true },
+      { name: 'bain_prelavage', label: 'Bain de prélavage', value: a.bain_prelavage, help: 'Ex. Soude à 2%, Péracétique, Eau claire' },
+      { name: 'programme_code', label: 'Programme de lavage', type: 'select', options: progOpts, value: a.programme_code },
+      { name: 'rincage_eau_claire', label: 'Rinçage eau claire', type: 'checkbox', value: a.rincage_eau_claire ?? true },
+      { name: 'prix_lavage_ht', label: 'Prix de lavage (€ HT / unité)', type: 'number', value: a.prix_lavage_ht },
+      { name: 'actif', label: 'Article actif', type: 'checkbox', value: a.actif ?? true },
+      { name: 'consignes', label: "Consignes complémentaires (affichées à l'ESAT)", type: 'textarea', value: a.consignes },
+    ]
+    view.innerHTML = `<div class="toolbar"><h2>Articles et protocoles de lavage</h2><button class="btn" id="add">+ Nouvel article</button></div>
+      <table><thead><tr><th>Code</th><th>Article</th><th>Prélavage</th><th class="opt">Rinçage</th><th>Programme</th><th class="opt">Prix HT</th><th></th></tr></thead><tbody>
+      ${ref.articles.map((a) => `<tr class="${a.actif ? '' : 'inactif'}"><td><b>${esc(a.code)}</b></td><td>${esc(a.libelle)}</td><td>${esc(a.bain_prelavage)}</td>
+        <td class="opt">${ouiNon(a.rincage_eau_claire)}</td><td>${esc(progLabel(a.programme_code))}</td><td class="opt">${a.prix_lavage_ht == null ? '' : Number(a.prix_lavage_ht).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 3 })}</td>
+        <td><button class="btn sec small" data-edit="${esc(a.code)}">Modifier</button></td></tr>`).join('')}
+      </tbody></table>`
+    $('#add').onclick = () => modal('Nouvel article', form(), (d) => api('articles', { method: 'POST', body: d }))
+    view.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => {
+      const a = ref.articles.find((x) => x.code === b.dataset.edit)
+      modal(`Article ${a.code}`, form(a), (d) => api('articles/' + a.code, { method: 'PUT', body: d }))
+    }))
+  },
+
+  async programmes() {
+    ref = await api('referentiels')
+    view.innerHTML = `<h2>Programmes de la laveuse</h2>
+      <table><thead><tr><th>Programme</th><th>Cycle machine</th><th>T° lavage</th><th>T° rinçage</th><th>Durée</th><th>Pression</th><th></th></tr></thead><tbody>
+      ${ref.programmes.map((p) => `<tr><td><b>${esc(p.nom)}</b></td><td>${p.cycle_machine ?? ''}</td><td>${p.temp_lavage ?? ''} °C</td><td>${p.temp_rincage ?? ''} °C</td>
+        <td>${p.duree_s ?? ''} s</td><td>${p.pression == null ? '' : Number(p.pression).toLocaleString('fr-FR')} bar</td><td><button class="btn sec small" data-edit="${esc(p.code)}">Modifier</button></td></tr>`).join('')}
+      </tbody></table>`
+    view.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => {
+      const p = ref.programmes.find((x) => x.code === b.dataset.edit)
+      modal(p.nom, [
+        { name: 'cycle_machine', label: 'N° de cycle machine', type: 'number', value: p.cycle_machine },
+        { name: 'temp_lavage', label: 'T° lavage (°C)', type: 'number', value: p.temp_lavage },
+        { name: 'temp_rincage', label: 'T° rinçage (°C)', type: 'number', value: p.temp_rincage },
+        { name: 'duree_s', label: 'Durée (secondes)', type: 'number', value: p.duree_s },
+        { name: 'pression', label: 'Pression (bar)', type: 'number', value: p.pression },
+        { name: 'actif', label: 'Programme utilisé', type: 'checkbox', value: p.actif },
+      ], (d) => api('programmes/' + p.code, { method: 'PUT', body: d }))
+    }))
+  },
+
+  async clients() {
+    clients = await api('clients')
+    const form = (c = {}) => [
+      { name: 'nom', label: 'Nom', value: c.nom, required: true },
+      { name: 'ville', label: 'Ville', value: c.ville },
+      { name: 'emails', label: 'E-mails des comptes client', value: (c.emails ?? []).join(', '), help: 'Séparés par des virgules. Rempli automatiquement quand vous invitez un compte client.' },
+      { name: 'actif', label: 'Client actif', type: 'checkbox', value: c.actif ?? true },
+      { name: 'notes', label: 'Notes', type: 'textarea', value: c.notes },
+    ]
+    view.innerHTML = `<div class="toolbar"><h2>Clients</h2><button class="btn" id="add">+ Nouveau client</button></div>
+      <p class="muted">Clients en production. Les prospects seront gérés dans le CRM (lot 2).</p>
+      <table><thead><tr><th>Client</th><th>Ville</th><th class="opt">Comptes</th><th></th></tr></thead><tbody>
+      ${clients.map((c) => `<tr class="${c.actif ? '' : 'inactif'}"><td><b>${esc(c.nom)}</b></td><td>${esc(c.ville)}</td>
+        <td class="opt">${esc(c.emails.join(', '))}</td><td><button class="btn sec small" data-edit="${c.id}">Modifier</button></td></tr>`).join('')}
+      </tbody></table>`
+    $('#add').onclick = () => modal('Nouveau client', form(), (d) => api('clients', { method: 'POST', body: d }))
+    view.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => {
+      const c = clients.find((x) => String(x.id) === b.dataset.edit)
+      modal(c.nom, form(c), (d) => api('clients/' + c.id, { method: 'PUT', body: d }))
+    }))
+  },
+
+  async utilisateurs() {
+    const [users, cl] = await Promise.all([api('utilisateurs'), api('clients')])
+    clients = cl
+    const roleOpts = [['admin', 'Admin Lave-moi'], ['esat', 'ESAT (atelier)'], ['client', 'Client']]
+    const etat = (u) => (u.confirmedAt ? `Actif${u.lastSignInAt ? ' · dernière connexion ' + fmtDate(u.lastSignInAt) : ''}` : 'Invitation envoyée')
+    view.innerHTML = `<div class="toolbar"><h2>Comptes</h2><button class="btn" id="add">+ Inviter un compte</button></div>
+      <p class="muted">La personne reçoit un e-mail pour choisir son mot de passe. Pour l'ESAT : un seul compte partagé pour l'atelier.</p>
+      <table><thead><tr><th>E-mail</th><th>Rôle</th><th class="opt">État</th><th></th></tr></thead><tbody>
+      ${users.map((u) => `<tr><td>${esc(u.email)}</td><td>${(u.roles.length ? u.roles : ['aucun']).map((r) => `<span class="badge ${esc(r)}">${esc(r)}</span>`).join(' ')}</td>
+        <td class="opt muted">${esc(etat(u))}</td><td style="white-space:nowrap"><button class="btn sec small" data-edit="${esc(u.id)}">Rôle</button>
+        ${u.id === me.id ? '' : `<button class="btn danger small" data-del="${esc(u.id)}">Supprimer</button>`}</td></tr>`).join('')}
+      </tbody></table>`
+    $('#add').onclick = () => modal('Inviter un compte', [
+      { name: 'email', label: 'E-mail', type: 'email', required: true },
+      { name: 'role', label: 'Rôle', type: 'select', options: roleOpts, value: 'client' },
+      { name: 'client_id', label: 'Client (si rôle Client)', type: 'select', options: [['', '—'], ...clients.filter((c) => c.actif).map((c) => [c.id, c.nom])] },
+    ], (d) => api('utilisateurs', { method: 'POST', body: d }))
+    view.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => {
+      const u = users.find((x) => x.id === b.dataset.edit)
+      modal(u.email, [{ name: 'role', label: 'Rôle', type: 'select', options: roleOpts, value: u.roles[0] }],
+        (d) => api('utilisateurs/' + u.id, { method: 'PUT', body: d }))
+    }))
+    view.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
+      const u = users.find((x) => x.id === b.dataset.del)
+      if (!confirm(`Supprimer le compte ${u.email} ?`)) return
+      try { await api('utilisateurs/' + u.id, { method: 'DELETE' }); await render() } catch (x) { showErr(x.message) }
+    }))
+  },
+
+  async journal() {
+    const rows = await api('journal?limit=200')
+    view.innerHTML = `<h2>Journal des modifications</h2>
+      <table><thead><tr><th>Date</th><th>Par</th><th>Action</th><th>Objet</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td>${fmtDate(r.at)}</td><td>${esc(r.user_email)}</td><td>${esc(r.action)}</td><td>${esc(r.objet)} ${esc(r.objet_id)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Rien pour l\'instant.</td></tr>'}
+      </tbody></table>`
+  },
+}
+
+let current = 'articles'
+async function render() {
+  showErr('')
+  try { await tabs[current]() } catch (x) { showErr(x.message) }
+}
+$('#tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-tab]'); if (!b) return
+  current = b.dataset.tab
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b))
+  render()
+})
+render()
+</script>
+</body>
+</html>

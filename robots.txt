@@ -1,4 +1,5 @@
 User-agent: *
 Allow: /
+Disallow: /espace/
 
 Sitemap: https://lave-moi.org/sitemap.xml
