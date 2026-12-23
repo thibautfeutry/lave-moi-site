@@ -26,7 +26,7 @@
     <h1 id="titre-jour"></h1>
     <div id="checklist" class="card hidden">
       <h2>Check-list du matin</h2>
-      <p class="muted" style="font-size:1.1rem">Cochez chaque point. La saisie s'ouvre quand tout est coché.</p>
+      <p class="muted">Cochez chaque point, étape par étape. La saisie s'ouvre quand tout est coché.</p>
       <div id="items"></div>
       <p id="cl-compte" class="muted" style="font-size:1.1rem;font-weight:600"></p>
       <label for="moniteur-cl">Moniteur ou monitrice</label>
@@ -94,24 +94,38 @@ async function chargerJour() {
 
 const progsDuJour = () => [...new Set(jour.lots.map((l) => l.programme_code).filter(Boolean))].join(', ')
 function afficherChecklist() {
-  let cat = ''
-  $('#items').innerHTML = jour.checklist.items.map((i) => {
-    const h = i.categorie !== cat ? `<div class="cat">${esc((cat = i.categorie))}</div>` : ''
-    const estProg = /programme/i.test(i.valeur_label || '')
-    const val = i.valeur_label ? `<div class="valeur"><span>${esc(i.valeur_label)} :</span>
-      <input data-valeur="${i.id}" autocomplete="off" ${estProg ? `list="dl-prog" value="${esc(progsDuJour())}"` : ''}></div>` : ''
-    return `${h}<div class="check-bloc"><label class="check"><input type="checkbox" value="${i.id}">${esc(i.libelle)}</label>${val}</div>`
-  }).join('')
+  // Regroupement par catégorie, dans l'ordre d'affichage : une carte par étape.
+  const cats = []
+  for (const i of jour.checklist.items) {
+    let c = cats.find((x) => x.nom === i.categorie)
+    if (!c) cats.push((c = { nom: i.categorie, items: [] }))
+    c.items.push(i)
+  }
+  $('#items').innerHTML = cats.map((c, n) => `<section class="cl-cat" data-cat="${n}">
+    <header><span class="num">${n + 1}</span><span class="nom">${esc(c.nom)}</span><span class="cpt"></span></header>
+    ${c.items.map((i) => {
+      const estProg = /programme/i.test(i.valeur_label || '')
+      const val = i.valeur_label ? `<div class="valeur"><span>${esc(i.valeur_label)} :</span>
+        <input data-valeur="${i.id}" autocomplete="off" ${estProg ? `list="dl-prog" value="${esc(progsDuJour())}"` : ''}></div>` : ''
+      return `<label class="check"><input type="checkbox" value="${i.id}"><span>${esc(i.libelle)}${val}</span></label>`
+    }).join('')}</section>`).join('')
   $('#dl-prog').innerHTML = ref.programmes.map((p) => `<option value="${esc(p.code)}">${esc(p.nom ?? '')}</option>`).join('')
   const total = jour.checklist.items.length
   const maj = () => {
     const boxes = [...document.querySelectorAll('#items input[type=checkbox]')]
     const vals = [...document.querySelectorAll('#items [data-valeur]')]
     boxes.forEach((b) => b.closest('.check').classList.toggle('ok', b.checked))
+    document.querySelectorAll('#items .cl-cat').forEach((sec) => {
+      const bx = [...sec.querySelectorAll('input[type=checkbox]')], f = bx.filter((b) => b.checked).length
+      sec.querySelector('.cpt').textContent = f === bx.length ? '✓ Terminé' : `${f} / ${bx.length}`
+      sec.classList.toggle('fini', f === bx.length)
+    })
     const faits = boxes.filter((b) => b.checked).length
     $('#cl-compte').textContent = `${faits} / ${total} points cochés`
     $('#valider-cl').disabled = faits < total || vals.some((v) => !v.value.trim()) || !$('#moniteur-cl').value.trim()
   }
+  // Cliquer dans le champ valeur ne doit pas cocher/décocher la case.
+  $('#items').onclick = (e) => { if (e.target.matches('[data-valeur]')) e.preventDefault() }
   $('#items').onchange = maj; $('#items').oninput = maj; $('#moniteur-cl').oninput = maj; maj()
 }
 $('#valider-cl').onclick = async () => {
