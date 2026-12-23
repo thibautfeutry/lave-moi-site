@@ -115,3 +115,5 @@ dialog::backdrop{background:rgba(31,45,51,.45)}
 .multi input{width:auto}
 tr.clic{cursor:pointer}tr.clic:hover td{background:var(--gris)}
 @media (max-width:900px){.semaine{grid-template-columns:repeat(2,1fr)}}
+
+tr.alerte td{background:#fbe9e7;color:var(--rouge)}

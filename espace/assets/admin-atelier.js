@@ -14,6 +14,29 @@ export function atelierTabs({ view, modal, api, esc, $, nb, jourIso, fmtJour, fm
     a.download = nom; a.click()
   }
 
+  // Fiche d'une journée, dans un nouvel onglet, prête à imprimer ou à enregistrer en PDF.
+  function ficheChecklist(v) {
+    const cats = []
+    for (const i of v.items || []) { let c = cats.find((x) => x.nom === i.categorie); if (!c) cats.push((c = { nom: i.categorie, items: [] })); c.items.push(i) }
+    const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Check-list du ${esc(fmtJour(v.jour))} ${jourIso(v.jour).slice(0, 4)}</title>
+      <style>body{font-family:system-ui,sans-serif;color:#1f2d33;max-width:900px;margin:24px auto;padding:0 20px;font-size:13px}
+      h1{font-size:20px;margin:0 0 4px}.meta{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 24px;margin:12px 0 18px;padding:10px 14px;background:#eff4f0;border-radius:8px}
+      table{width:100%;border-collapse:collapse;margin-bottom:14px}th{background:#4e8da3;color:#fff;text-align:left;padding:6px 8px;font-size:13px}
+      td{border-bottom:1px solid #dde5e1;padding:5px 8px;vertical-align:top}td.ok{width:60px;text-align:center;color:#3f8a63;font-weight:700}
+      .val{color:#5f7178}button{margin:8px 0 16px;padding:8px 16px;font-size:14px;cursor:pointer}@media print{button{display:none}body{margin:0}}</style></head><body>
+      <button onclick="print()">Imprimer / enregistrer en PDF</button>
+      <h1>Check-list de début de production · Lave-moi !</h1>
+      <div class="meta"><div><b>Jour :</b> ${esc(fmtJour(v.jour))} ${jourIso(v.jour).slice(0, 4)}</div><div><b>Validée le :</b> ${esc(fmtDate(v.valide_le))}</div>
+      <div><b>Moniteur :</b> ${esc(v.moniteur ?? '')}</div><div><b>Compte :</b> ${esc(v.valide_par ?? '')}</div>
+      <div style="grid-column:1/-1"><b>Remarque :</b> ${esc(v.remarque ?? '—')}</div></div>
+      ${cats.map((c, n) => `<table><thead><tr><th colspan="2">${n + 1}. ${esc(c.nom)}</th></tr></thead><tbody>
+        ${c.items.map((i) => `<tr><td>${esc(i.libelle)}${i.valeur ? `<div class="val">${esc(i.valeur_label)} : <b>${esc(i.valeur)}</b></div>` : ''}</td><td class="ok">${i.ok ? '✓' : '✗'}</td></tr>`).join('')}
+        </tbody></table>`).join('')}
+      </body></html>`
+    const w = window.open(URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' })), '_blank')
+    if (!w) alert("Autorisez l'ouverture de fenêtres pour afficher la fiche.")
+  }
+
   function lotForm(ref, clients, l = {}) {
     const art = ref.articles.filter((a) => a.actif || a.code === l.article_code)
     const f = [
@@ -118,7 +141,10 @@ export function atelierTabs({ view, modal, api, esc, $, nb, jourIso, fmtJour, fm
     },
 
     async checklist() {
-      const [{ items, validations }, ref] = await Promise.all([api('checklist/items'), api('referentiels')])
+      const [{ items, validations, sans_checklist: sans }, ref] = await Promise.all([api('checklist/items'), api('referentiels')])
+      // Historique : jours validés + jours de production sans check-list, du plus récent au plus ancien.
+      const histo = [...validations.map((v) => ({ jour: jourIso(v.jour), v })), ...sans.map((x) => ({ jour: jourIso(x.jour), nbLots: x.nb_lots }))]
+        .sort((a, b) => b.jour.localeCompare(a.jour))
       const form = (i = {}) => [
         { name: 'categorie', label: 'Catégorie', value: i.categorie ?? 'Démarrage', list: 'dl-cat', required: true },
         { name: 'ordre', label: 'Ordre d\'affichage', type: 'number', value: i.ordre ?? (items.length + 1) * 10 },
@@ -136,11 +162,19 @@ export function atelierTabs({ view, modal, api, esc, $, nb, jourIso, fmtJour, fm
         <table><thead><tr><th>Catégorie</th><th>Point</th><th>Valeur à noter</th><th>Uniquement pour</th><th></th></tr></thead><tbody>
         ${items.map((i) => `<tr class="${i.actif ? '' : 'inactif'}"><td>${esc(i.categorie)}</td><td>${esc(i.libelle)}</td><td>${esc(i.valeur_label)}</td><td>${esc((i.articles || []).join(', '))}</td><td><button class="btn sec small" data-edit="${i.id}">Modifier</button></td></tr>`).join('')}
         </tbody></table>
-        <h2 style="margin-top:28px">Historique des validations</h2>
-        <table><thead><tr><th>Jour</th><th>Validée à</th><th>Moniteur</th><th>Points</th><th>Valeurs notées</th><th>Remarque</th></tr></thead><tbody>
-        ${validations.map((v) => `<tr><td>${fmtJour(v.jour)}</td><td>${fmtDate(v.valide_le)}</td><td>${esc(v.moniteur)}</td><td>${(v.items || []).length}</td><td>${detailVal(v)}</td><td>${esc(v.remarque)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Aucune validation.</td></tr>'}
+        <div class="toolbar" style="margin-top:28px"><h2>Historique des check-lists</h2><button class="btn sec" id="csv-cl">Export CSV</button></div>
+        <p class="muted">${validations.length} jour(s) validé(s)${sans.length ? ` · <b style="color:var(--rouge)">${sans.length} jour(s) de production sans check-list</b>` : ''}. Cliquez sur « Voir la fiche » pour le détail imprimable.</p>
+        <table><thead><tr><th>Jour</th><th>Validée à</th><th>Moniteur</th><th>Points</th><th>Valeurs notées</th><th>Remarque</th><th></th></tr></thead><tbody>
+        ${histo.map((h) => h.v
+          ? `<tr><td>${fmtJour(h.jour)}</td><td>${fmtDate(h.v.valide_le)}</td><td>${esc(h.v.moniteur)}</td><td>${(h.v.items || []).length} / ${(h.v.items || []).length} ✓</td><td>${detailVal(h.v)}</td><td>${esc(h.v.remarque)}</td><td><button class="btn sec small" data-fiche="${h.v.id}">Voir la fiche</button></td></tr>`
+          : `<tr class="alerte"><td>${fmtJour(h.jour)}</td><td colspan="6"><b>Production saisie (${h.nbLots} lot${h.nbLots > 1 ? 's' : ''}) sans check-list validée</b></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Aucune validation.</td></tr>'}
         </tbody></table>`
       $('#add').onclick = () => modal('Nouveau point', form(), (d) => api('checklist/items', { method: 'POST', body: d }), { datalists: dl })
+      view.querySelectorAll('[data-fiche]').forEach((b) => (b.onclick = () => ficheChecklist(validations.find((v) => String(v.id) === b.dataset.fiche))))
+      $('#csv-cl').onclick = () => csv('historique-checklists.csv', [['Jour', 'Statut', 'Validée le', 'Moniteur', 'Validée par', 'Catégorie', 'Point', 'Coché', 'Valeur', 'Remarque'],
+        ...histo.flatMap((h) => h.v
+          ? (h.v.items || []).map((i) => [h.jour, 'Validée', fmtDate(h.v.valide_le), h.v.moniteur, h.v.valide_par, i.categorie, i.libelle, i.ok ? 'Oui' : 'Non', i.valeur, h.v.remarque])
+          : [[h.jour, 'Production sans check-list', '', '', '', '', '', '', '', '']])])
       view.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => {
         const i = items.find((x) => String(x.id) === b.dataset.edit)
         modal('Modifier le point', form(i), (d) => api('checklist/items/' + i.id, { method: 'PUT', body: d }), { datalists: dl })

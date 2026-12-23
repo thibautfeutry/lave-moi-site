@@ -198,11 +198,15 @@ export function atelierRoutes(sql, log) {
   // ---------- Paramétrage des check-lists (admin) ----------
   async function listItems() {
     await requireUser(['admin'])
-    const [items, validations] = await Promise.all([
+    // Historique complet + jours où de la production a été saisie sans check-list validée.
+    const [items, validations, sans] = await Promise.all([
       sql`SELECT * FROM checklist_items ORDER BY actif DESC, ordre, id`,
-      sql`SELECT * FROM checklist_validations ORDER BY jour DESC LIMIT 60`,
+      sql`SELECT * FROM checklist_validations ORDER BY jour DESC`,
+      sql`SELECT l.date_lot AS jour, count(*)::int AS nb_lots FROM lots l
+          WHERE l.statut = 'fait' AND NOT EXISTS (SELECT 1 FROM checklist_validations v WHERE v.jour = l.date_lot)
+          GROUP BY l.date_lot ORDER BY l.date_lot DESC`,
     ])
-    return json({ items, validations })
+    return json({ items, validations, sans_checklist: sans })
   }
   async function saveItem(req, id) {
     const user = await requireUser(['admin'])
