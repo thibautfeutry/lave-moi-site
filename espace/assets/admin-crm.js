@@ -2,6 +2,8 @@
 export function crmTab({ view, modal, api, esc, $, nb, euros, fmtDate, jourIso, render }) {
   let ficheId = null
   const filtre = { q: '', statut: '', prio: '' }
+  const VUE_KEY = 'lavemoi.crmVue'
+  let vue = localStorage.getItem(VUE_KEY) === 'kanban' ? 'kanban' : 'liste'
   const PRIX_KEY = 'lavemoi.prixDefaut'
   const prixDefaut = () => Number(localStorage.getItem(PRIX_KEY) ?? 0.3)
   const TYPES = [['appel', 'Appel'], ['email', 'E-mail'], ['rdv', 'Rendez-vous'], ['relance', 'Relance'], ['note', 'Note']]
@@ -91,6 +93,32 @@ export function crmTab({ view, modal, api, esc, $, nb, euros, fmtDate, jourIso, 
     const visibles = contacts.filter((c) => (!q || [c.nom, c.ville, c.segment, c.activite].join(' ').toLowerCase().includes(q))
       && (!filtre.statut || c.statut === filtre.statut) && (!filtre.prio || String(c.priorite) === filtre.prio))
 
+    const listeHtml = () => `<table><thead><tr><th>Organisation</th><th class="opt">Ville</th><th>Statut</th><th>Prio</th><th class="opt">Volume / an</th><th>Prochaine action</th><th class="opt">Dernière action</th></tr></thead><tbody>
+      ${visibles.map((c) => {
+        const retard = c.prochaine_date && jourIso(c.prochaine_date) <= auj && !['perdu', 'client'].includes(c.statut)
+        return `<tr class="clic" data-id="${c.id}"><td><b>${esc(c.nom)}</b><br><small class="muted">${esc(c.segment)}</small></td><td class="opt">${esc(c.ville)}</td>
+        <td><span class="badge">${esc(lib[c.statut]?.libelle)}</span></td><td>${c.priorite ?? ''}</td><td class="opt">${nb(c.volume_annuel)}</td>
+        <td class="${retard ? 'retard' : ''}">${c.prochaine_date ? new Date(jourIso(c.prochaine_date) + 'T12:00').toLocaleDateString('fr-FR') + ' · ' : ''}${esc(c.prochaine_action)}</td>
+        <td class="opt muted">${c.derniere_action ? fmtDate(c.derniere_action) : ''}</td></tr>`
+      }).join('') || '<tr><td colspan="7" class="muted">Aucune fiche. Importez le fichier de prospects ou créez une fiche.</td></tr>'}
+      </tbody></table>`
+    // Vue Kanban : une colonne par statut, cartes déplaçables d'une colonne à l'autre.
+    const kanban = () => `<div class="kanban">${statuts.map((s) => {
+      const cs = visibles.filter((c) => c.statut === s.code)
+      const volP = cs.reduce((t, c) => t + (c.volume_annuel || 0), 0) * s.probabilite
+      return `<div class="kcol" data-statut="${s.code}"><div class="khead"><b>${esc(s.libelle)}</b><span>${cs.length}</span>
+        <small>${nb(Math.round(volP))} cont./an pondérés · ${Math.round(s.probabilite * 100)} %</small></div>
+        <div class="kcards">${cs.map((c) => {
+          const retard = c.prochaine_date && jourIso(c.prochaine_date) <= auj && !['perdu', 'client'].includes(c.statut)
+          return `<div class="kcard" draggable="true" data-id="${c.id}">
+            <div class="kt"><b>${esc(c.nom)}</b>${c.priorite ? `<span class="prio p${c.priorite}">P${c.priorite}</span>` : ''}</div>
+            ${c.ville || c.segment ? `<small class="muted">${esc([c.ville, c.segment].filter(Boolean).join(' · '))}</small>` : ''}
+            ${c.volume_annuel ? `<div class="kv">${nb(c.volume_annuel)} cont./an · ${euros(ca(c))}</div>` : ''}
+            ${c.prochaine_action || c.prochaine_date ? `<div class="ka ${retard ? 'retard' : ''}">${c.prochaine_date ? new Date(jourIso(c.prochaine_date) + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' · ' : ''}${esc(c.prochaine_action)}</div>` : ''}
+          </div>`
+        }).join('')}</div></div>`
+    }).join('')}</div>`
+
     view.innerHTML = `<div class="toolbar"><h2>CRM</h2><div style="display:flex;gap:8px;flex-wrap:wrap">
         <label class="btn sec" style="margin:0">Importer un CSV<input type="file" id="csv" accept=".csv,text/csv" hidden></label>
         <button class="btn" id="add">+ Nouvelle fiche</button></div></div>
@@ -110,16 +138,9 @@ export function crmTab({ view, modal, api, esc, $, nb, euros, fmtDate, jourIso, 
       <div class="filtres"><input id="q" placeholder="Rechercher…" value="${esc(filtre.q)}">
         <select id="fs"><option value="">Tous les statuts</option>${statuts.map((s) => `<option value="${s.code}" ${filtre.statut === s.code ? 'selected' : ''}>${esc(s.libelle)}</option>`).join('')}</select>
         <select id="fp"><option value="">Toutes priorités</option>${[1, 2, 3].map((p) => `<option ${filtre.prio === String(p) ? 'selected' : ''}>${p}</option>`).join('')}</select>
-        <span class="muted" style="align-self:center">${visibles.length} fiche(s)</span></div>
-      <table><thead><tr><th>Organisation</th><th class="opt">Ville</th><th>Statut</th><th>Prio</th><th class="opt">Volume / an</th><th>Prochaine action</th><th class="opt">Dernière action</th></tr></thead><tbody>
-      ${visibles.map((c) => {
-        const retard = c.prochaine_date && jourIso(c.prochaine_date) <= auj && !['perdu', 'client'].includes(c.statut)
-        return `<tr class="clic" data-id="${c.id}"><td><b>${esc(c.nom)}</b><br><small class="muted">${esc(c.segment)}</small></td><td class="opt">${esc(c.ville)}</td>
-        <td><span class="badge">${esc(lib[c.statut]?.libelle)}</span></td><td>${c.priorite ?? ''}</td><td class="opt">${nb(c.volume_annuel)}</td>
-        <td class="${retard ? 'retard' : ''}">${c.prochaine_date ? new Date(jourIso(c.prochaine_date) + 'T12:00').toLocaleDateString('fr-FR') + ' · ' : ''}${esc(c.prochaine_action)}</td>
-        <td class="opt muted">${c.derniere_action ? fmtDate(c.derniere_action) : ''}</td></tr>`
-      }).join('') || '<tr><td colspan="7" class="muted">Aucune fiche. Importez le fichier de prospects ou créez une fiche.</td></tr>'}
-      </tbody></table>`
+        <span class="muted" style="align-self:center">${visibles.length} fiche(s)</span>
+        <div class="bascule" style="margin-left:auto"><button data-vue="liste" class="${vue === 'liste' ? 'on' : ''}">☰ Liste</button><button data-vue="kanban" class="${vue === 'kanban' ? 'on' : ''}">▥ Kanban</button></div></div>
+      ${vue === 'kanban' ? kanban() : listeHtml()}`
 
     const refiltre = () => { filtre.q = $('#q').value; filtre.statut = $('#fs').value; filtre.prio = $('#fp').value; render().then(() => { const i = $('#q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length) }) }
     let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(refiltre, 300) }
@@ -127,7 +148,26 @@ export function crmTab({ view, modal, api, esc, $, nb, euros, fmtDate, jourIso, 
     $('#prix').onchange = () => { localStorage.setItem(PRIX_KEY, String(Number($('#prix').value) || 0)); render() }
     $('#prix').onclick = (e) => e.stopPropagation()
     $('#add').onclick = () => modal('Nouvelle fiche', champs(statuts), (d) => api('crm/contacts', { method: 'POST', body: d }))
-    view.querySelectorAll('tr[data-id]').forEach((tr) => (tr.onclick = () => { ficheId = Number(tr.dataset.id); render() }))
+    view.querySelectorAll('tr[data-id], .kcard').forEach((el) => (el.onclick = () => { ficheId = Number(el.dataset.id); render() }))
+    view.querySelectorAll('[data-vue]').forEach((b) => (b.onclick = () => { vue = b.dataset.vue; localStorage.setItem(VUE_KEY, vue); render() }))
+    // Glisser-déposer : changement de statut historisé côté serveur.
+    let glisse = null
+    view.querySelectorAll('.kcard').forEach((el) => {
+      el.ondragstart = (e) => { glisse = el; el.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', el.dataset.id) }
+      el.ondragend = () => { el.classList.remove('drag'); view.querySelectorAll('.kcol.over').forEach((c) => c.classList.remove('over')) }
+    })
+    view.querySelectorAll('.kcol').forEach((col) => {
+      col.ondragover = (e) => { if (!glisse) return; e.preventDefault(); col.classList.add('over') }
+      col.ondragleave = (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over') }
+      col.ondrop = async (e) => {
+        e.preventDefault(); col.classList.remove('over')
+        const el = glisse; glisse = null
+        if (!el || el.closest('.kcol') === col) return
+        col.querySelector('.kcards').prepend(el)
+        try { await api(`crm/contacts/${el.dataset.id}/statut`, { method: 'PUT', body: { statut: col.dataset.statut } }) }
+        finally { await render() }
+      }
+    })
     $('#csv').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return
       const msg = $('#import-msg')

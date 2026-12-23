@@ -117,3 +117,50 @@ tr.clic{cursor:pointer}tr.clic:hover td{background:var(--gris)}
 @media (max-width:900px){.semaine{grid-template-columns:repeat(2,1fr)}}
 
 tr.alerte td{background:#fbe9e7;color:var(--rouge)}
+
+/* ---------- CRM : bascule liste / Kanban ---------- */
+.bascule{display:inline-flex;border:1.5px solid #c9d6d0;border-radius:10px;overflow:hidden}
+.bascule button{border:0;background:#fff;padding:7px 14px;font:inherit;font-size:.9rem;cursor:pointer;color:var(--texte)}
+.bascule button.on{background:var(--bleu);color:#fff}
+.kanban{display:flex;gap:12px;overflow-x:auto;padding-bottom:12px;align-items:flex-start}
+.kcol{flex:0 0 235px;background:var(--gris);border-radius:12px;padding:8px;min-height:160px;border:2px dashed transparent;transition:border-color .15s}
+.kcol.over{border-color:var(--bleu);background:#e4eef1}
+.khead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 8px;padding:4px 6px 8px;border-bottom:3px solid var(--bleu);margin-bottom:8px}
+.khead b{font-size:.92rem}
+.khead span{background:#fff;border-radius:999px;padding:0 9px;font-size:.8rem;font-weight:700}
+.khead small{flex-basis:100%;color:var(--muted);font-size:.75rem}
+.kcol[data-statut="client"] .khead{border-color:#3f8a63}
+.kcol[data-statut="perdu"] .khead{border-color:#9aa8ad}
+.kcards{display:flex;flex-direction:column;gap:8px;min-height:60px}
+.kcard{background:#fff;border-radius:10px;padding:9px 10px;box-shadow:0 1px 2px rgba(0,0,0,.08);cursor:grab;font-size:.88rem;line-height:1.35}
+.kcard:hover{box-shadow:0 2px 8px rgba(0,0,0,.14)}
+.kcard.drag{opacity:.45}
+.kcard .kt{display:flex;justify-content:space-between;gap:6px;align-items:flex-start}
+.kcard small{display:block;font-size:.78rem}
+.kcard .kv{margin-top:4px;font-size:.8rem;color:var(--texte)}
+.kcard .ka{margin-top:4px;font-size:.78rem;color:var(--muted);border-top:1px solid var(--gris);padding-top:4px}
+.kcard .ka.retard{color:var(--rouge);font-weight:600}
+.prio{font-size:.7rem;font-weight:700;border-radius:6px;padding:1px 6px;background:var(--vert-eau);white-space:nowrap}
+.prio.p1{background:var(--orange)}
+
+/* ---------- Atelier : planning sur 2 semaines ---------- */
+.lot-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.pl-jour{background:#fff;border-radius:16px;padding:14px 16px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.pl-jour h3{margin:0 0 10px;font-size:1.15rem;text-transform:capitalize}
+.pl-jour.today{outline:3px solid var(--bleu)}
+.pl-jour.passe{opacity:.85}
+.pl-lot{display:flex;gap:16px;align-items:center;padding:10px 0;border-top:1px solid var(--gris)}
+.pl-lot:first-of-type{border-top:0}
+.pl-lot .code{font-family:"Moon Get";font-size:1.5rem;color:var(--bleu);min-width:64px}
+.pl-lot .info{flex:1;font-size:1.05rem}
+.pl-lot .info small{display:block;color:var(--muted);font-size:.95rem}
+.pl-lot.fait .code{color:#3f8a63}
+.pl-lot.retard .info small b{color:#b36b00}
+.ecart{font-weight:700;border-radius:6px;padding:0 6px}
+.ecart.pos{background:var(--vert-eau);color:#2f6e4c}
+.ecart.neg{background:#fde3d0;color:#9a4b00}
+@media (max-width:640px){.pl-lot,.lot{flex-wrap:wrap}.lot-btns{width:100%}}
+/* ---------- Admin : modifications de l'atelier ---------- */
+.alerte-atelier{background:#fff4e6;border:2px solid var(--orange);border-radius:12px;padding:12px 16px;margin-bottom:16px}
+.alerte-atelier ul{margin:8px 0;padding-left:18px}
+.chip .report{display:block;font-size:.75rem;color:#9a4b00}

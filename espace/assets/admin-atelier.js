@@ -62,19 +62,32 @@ export function atelierTabs({ view, modal, api, esc, $, nb, jourIso, fmtJour, fm
   return {
     async planning() {
       const fin = ajouterJours(semaine, 5)
-      const [ref, clients, lots] = await Promise.all([api('referentiels'), api('clients'), api(`lots?from=${semaine}&to=${fin}`)])
+      const [ref, clients, lots, hist] = await Promise.all([api('referentiels'), api('clients'), api(`lots?from=${semaine}&to=${fin}`), api('planning/historique')])
+      const nonVus = hist.lignes.filter((h) => !h.vu)
+      const ligneHist = (h) => `<tr><td>${fmtDate(h.quand)}</td><td><span class="badge ${esc(h.role)}">${h.role === 'esat' ? 'Atelier' : 'Lave-moi'}</span></td>
+        <td>${esc(h.detail)}${h.motif ? `<br><small class="muted">Motif : ${esc(h.motif)}</small>` : ''}</td><td class="opt muted">${esc(h.par)}</td></tr>`
       const jours = [0, 1, 2, 3, 4, 5].map((i) => ajouterJours(semaine, i))
       const auj = aujourdhui()
       view.innerHTML = `<div class="toolbar"><h2>Planning de production</h2>
           <div style="display:flex;gap:8px;align-items:center"><button class="btn sec small" id="prev">‹</button>
           <b>Semaine du ${fmtJour(semaine, { day: 'numeric', month: 'long' })}</b>
           <button class="btn sec small" id="next">›</button><button class="btn sec small" id="now">Cette semaine</button></div></div>
+        ${nonVus.length ? `<div class="alerte-atelier"><b>⚠ ${nonVus.length} modification(s) faite(s) par l'atelier depuis votre dernière consultation</b>
+          <ul>${nonVus.slice(0, 8).map((h) => `<li>${fmtDate(h.quand)} · ${esc(h.detail)}${h.motif ? ` · <i>${esc(h.motif)}</i>` : ''}</li>`).join('')}</ul>
+          ${nonVus.length > 8 ? `<p class="muted">… et ${nonVus.length - 8} autre(s), voir l'historique ci-dessous.</p>` : ''}
+          <button class="btn small" id="vu">J'ai pris connaissance</button></div>` : ''}
         <p class="muted">Un lot = un jour et un type de contenant. Cliquez sur « + » pour planifier, sur un lot pour le modifier.</p>
         <div class="semaine">${jours.map((j) => `<div class="jour ${j === auj ? 'today' : ''}"><h4>${fmtJour(j, { weekday: 'short', day: 'numeric', month: 'short' })}
             <button class="btn small" data-add="${j}">+</button></h4>
           ${lots.filter((l) => jourIso(l.date_lot) === j).map((l) => `<button class="chip ${l.statut}" data-lot="${l.id}"><b>${esc(l.article_code)}</b>
-            ${l.statut === 'fait' ? `${nb(l.qte_realisee)} lavés` : `${l.qte_prevue != null ? nb(l.qte_prevue) : '?'} prévus`}</button>`).join('')}
-        </div>`).join('')}</div>`
+            ${l.statut === 'fait' ? `${nb(l.qte_realisee)} lavés${l.qte_prevue != null ? ` / ${nb(l.qte_prevue)} prévus` : ''}` : `${l.qte_prevue != null ? nb(l.qte_prevue) : '?'} prévus`}
+            ${l.report_atelier ? `<span class="report" title="${esc(l.report_atelier)}">↷ décalé par l'atelier</span>` : ''}</button>`).join('')}
+        </div>`).join('')}</div>
+        <details style="margin-top:24px" ${nonVus.length ? 'open' : ''}><summary><b>Historique des modifications du planning</b> (${hist.lignes.length})</summary>
+          <table style="margin-top:8px"><thead><tr><th>Quand</th><th>Par</th><th>Modification</th><th class="opt">Compte</th></tr></thead><tbody>
+          ${hist.lignes.map(ligneHist).join('') || '<tr><td colspan="4" class="muted">Aucune modification enregistrée.</td></tr>'}
+          </tbody></table></details>`
+      if ($('#vu')) $('#vu').onclick = async () => { await api('planning/historique/vu', { method: 'POST' }); render() }
       $('#prev').onclick = () => { semaine = ajouterJours(semaine, -7); render() }
       $('#next').onclick = () => { semaine = ajouterJours(semaine, 7); render() }
       $('#now').onclick = () => { semaine = lundi(auj); render() }

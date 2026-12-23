@@ -16,6 +16,7 @@
 <main class="wrap">
   <nav class="tabs" id="tabs">
     <button data-tab="jour" class="on grosbtn">Aujourd'hui</button>
+    <button data-tab="planning" class="grosbtn">Planning</button>
     <button data-tab="protocoles" class="grosbtn">Protocoles</button>
     <button data-tab="stock" class="grosbtn">Stock</button>
   </nav>
@@ -42,6 +43,14 @@
       <div class="toolbar" style="margin-top:28px"><h2>Expéditions du jour</h2><button class="btn grosbtn" id="add-exp">+ Expédition</button></div>
       <div id="exps"></div>
     </div>
+  </section>
+
+  <!-- PLANNING -->
+  <section id="v-planning" class="hidden">
+    <div class="toolbar"><h1 id="pl-titre" style="margin:0"></h1>
+      <div style="display:flex;gap:8px"><button class="btn sec grosbtn" id="pl-prev">‹</button><button class="btn sec grosbtn" id="pl-now">Cette semaine</button><button class="btn sec grosbtn" id="pl-next">›</button></div></div>
+    <p class="muted" style="font-size:1.05rem">Le planning est préparé par Lave-moi. En cas d'imprévu, touchez « Décaler » et indiquez la raison : Lave-moi est prévenu.</p>
+    <div id="pl-jours"></div>
   </section>
 
   <!-- PROTOCOLES -->
@@ -148,10 +157,13 @@ function afficherLots() {
       : `Prévu : <b>${l.qte_prevue != null ? nb(l.qte_prevue) : '?'}</b>${p ? ' · ' + esc(p.nom) : ''}`
     return `<div class="lot ${fait ? 'fait' : ''}"><div class="code">${esc(l.article_code)}</div>
       <div class="info">${esc(l.article_libelle)}<small>${detail}${l.produit_contenu ? ' · ' + esc(l.produit_contenu) : ''} · lot ${esc(l.numero)}</small></div>
-      <button class="btn ${fait ? 'sec' : ''} grosbtn" data-lot="${l.id}">${fait ? 'Corriger' : 'Saisir'}</button></div>`
+      <div class="lot-btns">${fait ? '' : `<button class="btn sec grosbtn" data-decaler="${l.id}">Décaler</button>`}
+      <button class="btn ${fait ? 'sec' : ''} grosbtn" data-lot="${l.id}">${fait ? 'Corriger' : 'Saisir'}</button></div></div>`
   }).join('') : '<p class="muted" style="font-size:1.1rem">Aucun lavage prévu aujourd\'hui.</p>'
 }
 $('#lots').onclick = (e) => {
+  const dec = e.target.closest('[data-decaler]')
+  if (dec) return decaler(jour.lots.find((l) => String(l.id) === dec.dataset.decaler), chargerJour)
   const b = e.target.closest('[data-lot]'); if (!b) return
   saisirLot(jour.lots.find((l) => String(l.id) === b.dataset.lot))
 }
@@ -192,6 +204,57 @@ $('#add-exp').onclick = () => {
   ], async (d) => { await api('expeditions', { method: 'POST', body: d }); await chargerJour() }, { okLabel: 'Valider' })
 }
 
+// ---------- Planning ----------
+const MOTIFS = ['Panne ou problème machine', 'Personnel absent ou en effectif réduit', 'Contenants pas encore arrivés',
+  'Retard sur la production précédente', 'Manque de produit ou de matériel', 'Autre raison']
+const aujourdhui = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' }).format(new Date())
+const plusJours = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
+const lundiDe = (iso) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toISOString().slice(0, 10) }
+let plLundi = lundiDe(aujourdhui())
+
+function decaler(l, apres) {
+  modal(`Décaler le lot ${l.article_code}`, [
+    { type: 'info', html: `<b>${esc(l.article_code)} · ${esc(l.article_libelle ?? '')}</b><br>Prévu le ${esc(fmtJour(l.date_lot))}${l.qte_prevue != null ? ` · ${nb(l.qte_prevue)} contenants` : ''}` },
+    { name: 'date_lot', label: 'Nouvelle date', type: 'date', value: plusJours(aujourdhui(), 1), required: true },
+    { name: 'raison', label: 'Pourquoi ?', type: 'select', options: [['', '— choisir —'], ...MOTIFS.map((m) => [m, m])], required: true },
+    { name: 'precision', label: 'Précision (facultatif)', type: 'textarea' },
+  ], async (d) => {
+    if (!d.raison) throw new Error('Choisissez la raison du décalage.')
+    await api(`lots/${l.id}/report`, { method: 'POST', body: { date_lot: d.date_lot, motif: [d.raison, d.precision].filter(Boolean).join(' : ') } })
+    await apres()
+  }, { okLabel: 'Décaler' })
+}
+
+async function afficherPlanning() {
+  const fin = plusJours(plLundi, 13), auj = aujourdhui()
+  const lots = await api(`lots?from=${plLundi}&to=${fin}`)
+  $('#pl-titre').textContent = `Du ${fmtJour(plLundi, { day: 'numeric', month: 'long' })} au ${fmtJour(plusJours(plLundi, 12), { day: 'numeric', month: 'long' })}`
+  const jours = [...Array(14).keys()].map((i) => plusJours(plLundi, i)).filter((j) => new Date(j + 'T12:00:00').getDay() !== 0)
+  $('#pl-jours').innerHTML = jours.map((j) => {
+    const ls = lots.filter((l) => l.date_lot.slice(0, 10) === j && l.statut !== 'annule')
+    if (!ls.length && j < auj) return ''
+    return `<div class="pl-jour ${j === auj ? 'today' : ''} ${j < auj ? 'passe' : ''}"><h3>${esc(fmtJour(j))}${j === auj ? ' · aujourd\'hui' : ''}</h3>
+      ${ls.map((l) => {
+        const fait = l.statut === 'fait', retard = !fait && j < auj
+        const ecart = fait && l.qte_prevue != null ? l.qte_realisee - l.qte_prevue : null
+        return `<div class="pl-lot ${fait ? 'fait' : retard ? 'retard' : ''}"><div class="code">${esc(l.article_code)}</div>
+          <div class="info">${esc(l.article_libelle)}
+            <small>Prévu : <b>${l.qte_prevue != null ? nb(l.qte_prevue) : '?'}</b>${fait ? ` · Réalisé : <b>${nb(l.qte_realisee)}</b>${ecart !== null ? ` <span class="ecart ${ecart < 0 ? 'neg' : 'pos'}">${ecart > 0 ? '+' : ''}${nb(ecart)}</span>` : ''}` : retard ? ' · <b>pas encore réalisé</b>' : ''}</small>
+            ${l.commentaire ? `<small>💬 ${esc(l.commentaire)}</small>` : ''}</div>
+          <div class="lot-btns">${!fait ? `<button class="btn sec grosbtn" data-pl-decaler="${l.id}">Décaler</button>` : ''}
+            ${j === auj ? `<button class="btn grosbtn" data-pl-saisir="1">${fait ? 'Voir' : 'Saisir'}</button>` : ''}</div></div>`
+      }).join('') || '<p class="muted">Rien de prévu.</p>'}</div>`
+  }).join('')
+  $('#pl-jours').onclick = (e) => {
+    const d = e.target.closest('[data-pl-decaler]')
+    if (d) return decaler(lots.find((l) => String(l.id) === d.dataset.plDecaler), afficherPlanning)
+    if (e.target.closest('[data-pl-saisir]')) aller('jour')
+  }
+}
+$('#pl-prev').onclick = () => { plLundi = plusJours(plLundi, -7); afficherPlanning() }
+$('#pl-next').onclick = () => { plLundi = plusJours(plLundi, 7); afficherPlanning() }
+$('#pl-now').onclick = () => { plLundi = lundiDe(aujourdhui()); afficherPlanning() }
+
 // ---------- Protocoles ----------
 function afficherProtocoles() {
   const articles = ref.articles.filter((a) => a.actif)
@@ -224,7 +287,7 @@ async function afficherStock() {
 }
 
 // ---------- Onglets ----------
-const vues = { jour: chargerJour, protocoles: async () => afficherProtocoles(), stock: afficherStock }
+const vues = { jour: chargerJour, planning: afficherPlanning, protocoles: async () => afficherProtocoles(), stock: afficherStock }
 async function aller(t) {
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t))
   Object.keys(vues).forEach((k) => $('#v-' + k).classList.toggle('hidden', k !== t))

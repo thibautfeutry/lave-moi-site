@@ -103,6 +103,21 @@ export function crmRoutes(sql, log) {
     return json(r)
   }
 
+  // Changement de statut seul (glisser-déposer dans la vue Kanban). Historisé comme depuis la fiche.
+  async function changerStatut(req, id) {
+    const user = await requireUser(['admin'])
+    const b = await readJson(req)
+    const avant = (await sql`SELECT c.nom, c.statut, s.libelle FROM contacts c JOIN crm_statuts s ON s.code = c.statut WHERE c.id = ${id}`)[0]
+    if (!avant) throw new HttpError(404, 'Fiche introuvable.')
+    const statut = await statutValide(str(b.statut, 20))
+    if (statut === avant.statut) return json({ ok: true, inchange: true })
+    await sql`UPDATE contacts SET statut = ${statut}, updated_at = now() WHERE id = ${id}`
+    const apres = (await sql`SELECT libelle FROM crm_statuts WHERE code = ${statut}`)[0]
+    await action(id, 'statut', `Statut : ${avant.libelle} → ${apres.libelle}`, user)
+    await log(user, 'update', 'contact', id, { nom: avant.nom, statut })
+    return json({ ok: true })
+  }
+
   async function supprimer(id) {
     const user = await requireUser(['admin'])
     const r = (await sql`DELETE FROM contacts WHERE id = ${id} RETURNING nom`)[0]
@@ -206,6 +221,7 @@ export function crmRoutes(sql, log) {
     ['POST', ['crm', 'contacts'], (req) => creer(req)],
     ['GET', ['crm', 'contacts', N], (req, url, p) => fiche(Number(p[2]))],
     ['PUT', ['crm', 'contacts', N], (req, url, p) => modifier(req, Number(p[2]))],
+    ['PUT', ['crm', 'contacts', N, 'statut'], (req, url, p) => changerStatut(req, Number(p[2]))],
     ['DELETE', ['crm', 'contacts', N], (req, url, p) => supprimer(Number(p[2]))],
     ['POST', ['crm', 'contacts', N, 'actions'], (req, url, p) => ajouterAction(req, Number(p[2]))],
     ['DELETE', ['crm', 'actions', N], (req, url, p) => supprimerAction(Number(p[2]))],
