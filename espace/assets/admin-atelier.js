@@ -118,22 +118,27 @@ export function atelierTabs({ view, modal, api, esc, $, nb, jourIso, fmtJour, fm
     },
 
     async checklist() {
-      const { items, validations } = await api('checklist/items')
+      const [{ items, validations }, ref] = await Promise.all([api('checklist/items'), api('referentiels')])
       const form = (i = {}) => [
         { name: 'categorie', label: 'Catégorie', value: i.categorie ?? 'Démarrage', list: 'dl-cat', required: true },
         { name: 'ordre', label: 'Ordre d\'affichage', type: 'number', value: i.ordre ?? (items.length + 1) * 10 },
         { name: 'libelle', label: 'Point à vérifier', value: i.libelle, required: true, wide: true },
+        { name: 'valeur_label', label: 'Valeur à noter (facultatif, ex. « Programme utilisé »)', value: i.valeur_label, wide: true },
+        { name: 'articles', label: 'Seulement les jours où l\'on lave… (rien coché = tous les jours)', type: 'multi', value: i.articles ?? [],
+          options: ref.articles.map((a) => [a.code, `${a.code} · ${a.libelle}`]) },
         { name: 'actif', label: 'Actif', type: 'checkbox', value: i.actif ?? true },
       ]
+      const actifs = items.filter((i) => i.actif).length
+      const detailVal = (v) => (v.items || []).filter((x) => x.valeur).map((x) => `${esc(x.valeur_label)} : <b>${esc(x.valeur)}</b>`).join('<br>')
       const dl = { 'dl-cat': [...new Set(items.map((i) => i.categorie))] }
       view.innerHTML = `<div class="toolbar"><h2>Check-list du matin</h2><button class="btn" id="add">+ Nouveau point</button></div>
-        <p class="muted">Tous les points actifs doivent être cochés par l'atelier avant la première saisie du jour.</p>
-        <table><thead><tr><th>Catégorie</th><th>Point</th><th></th></tr></thead><tbody>
-        ${items.map((i) => `<tr class="${i.actif ? '' : 'inactif'}"><td>${esc(i.categorie)}</td><td>${esc(i.libelle)}</td><td><button class="btn sec small" data-edit="${i.id}">Modifier</button></td></tr>`).join('')}
+        <p class="muted">${actifs} points actifs. Ils doivent tous être cochés par l'atelier avant la première saisie du jour. Un point lié à des contenants ne s'affiche que si l'un d'eux est au planning du jour.</p>
+        <table><thead><tr><th>Catégorie</th><th>Point</th><th>Valeur à noter</th><th>Uniquement pour</th><th></th></tr></thead><tbody>
+        ${items.map((i) => `<tr class="${i.actif ? '' : 'inactif'}"><td>${esc(i.categorie)}</td><td>${esc(i.libelle)}</td><td>${esc(i.valeur_label)}</td><td>${esc((i.articles || []).join(', '))}</td><td><button class="btn sec small" data-edit="${i.id}">Modifier</button></td></tr>`).join('')}
         </tbody></table>
         <h2 style="margin-top:28px">Historique des validations</h2>
-        <table><thead><tr><th>Jour</th><th>Validée à</th><th>Moniteur</th><th>Remarque</th></tr></thead><tbody>
-        ${validations.map((v) => `<tr><td>${fmtJour(v.jour)}</td><td>${fmtDate(v.valide_le)}</td><td>${esc(v.moniteur)}</td><td>${esc(v.remarque)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Aucune validation.</td></tr>'}
+        <table><thead><tr><th>Jour</th><th>Validée à</th><th>Moniteur</th><th>Points</th><th>Valeurs notées</th><th>Remarque</th></tr></thead><tbody>
+        ${validations.map((v) => `<tr><td>${fmtJour(v.jour)}</td><td>${fmtDate(v.valide_le)}</td><td>${esc(v.moniteur)}</td><td>${(v.items || []).length}</td><td>${detailVal(v)}</td><td>${esc(v.remarque)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Aucune validation.</td></tr>'}
         </tbody></table>`
       $('#add').onclick = () => modal('Nouveau point', form(), (d) => api('checklist/items', { method: 'POST', body: d }), { datalists: dl })
       view.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => {

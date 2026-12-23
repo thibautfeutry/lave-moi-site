@@ -23,9 +23,13 @@ export const isoDate = (d) => (typeof d === 'string' ? d.slice(0, 10)
 const numeroLot = (date, code) => `${date.slice(2, 4)}${date.slice(5, 7)}${date.slice(8, 10)}-${code}-01`
 
 export function atelierRoutes(sql, log) {
+  // Points du jour : ceux de tous les jours, plus ceux liés à un contenant lavé ce jour-là (ex. rondelle Ecocup).
   async function checklistDuJour(jour) {
     const [items, val] = await Promise.all([
-      sql`SELECT id, categorie, libelle FROM checklist_items WHERE actif ORDER BY ordre, id`,
+      sql`SELECT id, categorie, libelle, valeur_label, articles FROM checklist_items
+          WHERE actif AND (articles IS NULL OR cardinality(articles) = 0 OR articles && COALESCE(
+            (SELECT array_agg(article_code) FROM lots WHERE date_lot = ${jour} AND statut <> 'annule'), '{}'::text[]))
+          ORDER BY ordre, id`,
       sql`SELECT * FROM checklist_validations WHERE jour = ${jour}`,
     ])
     return { items, validation: val[0] ?? null }
@@ -62,7 +66,12 @@ export function atelierRoutes(sql, log) {
     if (validation) throw new HttpError(409, 'La check-list de ce jour est déjà validée.')
     const manquants = items.filter((i) => !coches.has(i.id))
     if (manquants.length) throw new HttpError(400, `Points non cochés : ${manquants.map((i) => i.libelle).join(' ; ')}`)
-    const snapshot = items.map((i) => ({ id: i.id, categorie: i.categorie, libelle: i.libelle, ok: true }))
+    const valeurs = b.valeurs && typeof b.valeurs === 'object' ? b.valeurs : {}
+    const valeur = (i) => str(valeurs[i.id], 120)
+    const sansValeur = items.filter((i) => i.valeur_label && !valeur(i))
+    if (sansValeur.length) throw new HttpError(400, `Valeur à noter : ${sansValeur.map((i) => i.valeur_label).join(' ; ')}`)
+    const snapshot = items.map((i) => ({ id: i.id, categorie: i.categorie, libelle: i.libelle, ok: true,
+      ...(i.valeur_label ? { valeur_label: i.valeur_label, valeur: valeur(i) } : {}) }))
     const rows = await sql`INSERT INTO checklist_validations (jour, items, remarque, moniteur, valide_par)
       VALUES (${jourV}, ${JSON.stringify(snapshot)}, ${str(b.remarque, 1000)}, ${str(b.moniteur, 80)}, ${user.email}) RETURNING *`
     await log(user, 'validate', 'checklist', jourV, { moniteur: rows[0].moniteur, remarque: rows[0].remarque })
@@ -190,7 +199,7 @@ export function atelierRoutes(sql, log) {
   async function listItems() {
     await requireUser(['admin'])
     const [items, validations] = await Promise.all([
-      sql`SELECT * FROM checklist_items ORDER BY ordre, id`,
+      sql`SELECT * FROM checklist_items ORDER BY actif DESC, ordre, id`,
       sql`SELECT * FROM checklist_validations ORDER BY jour DESC LIMIT 60`,
     ])
     return json({ items, validations })
@@ -202,9 +211,14 @@ export function atelierRoutes(sql, log) {
     if (!libelle) throw new HttpError(400, 'Le libellé est obligatoire.')
     const ordre = entier(b.ordre, 'Ordre') ?? 100
     const actif = b.actif === undefined ? true : !!b.actif
+    const valeurLabel = str(b.valeur_label, 80)
+    const articles = (Array.isArray(b.articles) ? b.articles : []).map((a) => str(a, 20)).filter(Boolean)
+    const arts = articles.length ? articles : null
     const rows = id === null
-      ? await sql`INSERT INTO checklist_items (categorie, libelle, ordre, actif) VALUES (${categorie}, ${libelle}, ${ordre}, ${actif}) RETURNING *`
-      : await sql`UPDATE checklist_items SET categorie = ${categorie}, libelle = ${libelle}, ordre = ${ordre}, actif = ${actif} WHERE id = ${id} RETURNING *`
+      ? await sql`INSERT INTO checklist_items (categorie, libelle, ordre, actif, valeur_label, articles)
+          VALUES (${categorie}, ${libelle}, ${ordre}, ${actif}, ${valeurLabel}, ${arts}) RETURNING *`
+      : await sql`UPDATE checklist_items SET categorie = ${categorie}, libelle = ${libelle}, ordre = ${ordre}, actif = ${actif},
+          valeur_label = ${valeurLabel}, articles = ${arts} WHERE id = ${id} RETURNING *`
     if (!rows[0]) throw new HttpError(404, 'Point introuvable.')
     await log(user, id === null ? 'create' : 'update', 'checklist_item', rows[0].id, rows[0])
     return json(rows[0], id === null ? 201 : 200)

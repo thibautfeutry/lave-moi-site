@@ -28,6 +28,7 @@
       <h2>Check-list du matin</h2>
       <p class="muted" style="font-size:1.1rem">Cochez chaque point. La saisie s'ouvre quand tout est coché.</p>
       <div id="items"></div>
+      <p id="cl-compte" class="muted" style="font-size:1.1rem;font-weight:600"></p>
       <label for="moniteur-cl">Moniteur ou monitrice</label>
       <input id="moniteur-cl" list="dl-moniteurs" autocomplete="off" style="font-size:1.15rem">
       <label for="remarque-cl">Remarque (facultatif)</label>
@@ -65,6 +66,7 @@
     <div class="card"><h2>Contenants lavés prêts à partir</h2><div id="stock"></div></div>
   </section>
   <datalist id="dl-moniteurs"></datalist>
+  <datalist id="dl-prog"></datalist>
 </main>
 <script type="module">
 import { guard, api, esc, $, modal, fmtJour, nb, fmtDate } from '/espace/assets/espace.js'
@@ -90,24 +92,34 @@ async function chargerJour() {
   afficherLots(); afficherExps()
 }
 
+const progsDuJour = () => [...new Set(jour.lots.map((l) => l.programme_code).filter(Boolean))].join(', ')
 function afficherChecklist() {
   let cat = ''
   $('#items').innerHTML = jour.checklist.items.map((i) => {
     const h = i.categorie !== cat ? `<div class="cat">${esc((cat = i.categorie))}</div>` : ''
-    return `${h}<label class="check"><input type="checkbox" value="${i.id}">${esc(i.libelle)}</label>`
+    const estProg = /programme/i.test(i.valeur_label || '')
+    const val = i.valeur_label ? `<div class="valeur"><span>${esc(i.valeur_label)} :</span>
+      <input data-valeur="${i.id}" autocomplete="off" ${estProg ? `list="dl-prog" value="${esc(progsDuJour())}"` : ''}></div>` : ''
+    return `${h}<div class="check-bloc"><label class="check"><input type="checkbox" value="${i.id}">${esc(i.libelle)}</label>${val}</div>`
   }).join('')
+  $('#dl-prog').innerHTML = ref.programmes.map((p) => `<option value="${esc(p.code)}">${esc(p.nom ?? '')}</option>`).join('')
+  const total = jour.checklist.items.length
   const maj = () => {
-    const boxes = [...document.querySelectorAll('#items input')]
+    const boxes = [...document.querySelectorAll('#items input[type=checkbox]')]
+    const vals = [...document.querySelectorAll('#items [data-valeur]')]
     boxes.forEach((b) => b.closest('.check').classList.toggle('ok', b.checked))
-    $('#valider-cl').disabled = !boxes.every((b) => b.checked) || !$('#moniteur-cl').value.trim()
+    const faits = boxes.filter((b) => b.checked).length
+    $('#cl-compte').textContent = `${faits} / ${total} points cochés`
+    $('#valider-cl').disabled = faits < total || vals.some((v) => !v.value.trim()) || !$('#moniteur-cl').value.trim()
   }
-  $('#items').onchange = maj; $('#moniteur-cl').oninput = maj; maj()
+  $('#items').onchange = maj; $('#items').oninput = maj; $('#moniteur-cl').oninput = maj; maj()
 }
 $('#valider-cl').onclick = async () => {
   $('#valider-cl').disabled = true
   try {
     await api('atelier/checklist', { method: 'POST', body: {
-      items: [...document.querySelectorAll('#items input:checked')].map((b) => Number(b.value)),
+      items: [...document.querySelectorAll('#items input[type=checkbox]:checked')].map((b) => Number(b.value)),
+      valeurs: Object.fromEntries([...document.querySelectorAll('#items [data-valeur]')].map((v) => [v.dataset.valeur, v.value])),
       moniteur: $('#moniteur-cl').value, remarque: $('#remarque-cl').value } })
     await chargerJour()
   } catch (x) { showErr(x.message); $('#valider-cl').disabled = false }

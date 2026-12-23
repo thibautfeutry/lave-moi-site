@@ -68,6 +68,9 @@ dialog::backdrop{background:rgba(31,45,51,.45)}
 .check{display:flex;gap:16px;align-items:center;padding:16px;border-radius:14px;background:var(--gris);margin-bottom:10px;cursor:pointer;font-size:1.2rem}
 .check input{width:34px;height:34px;flex:0 0 34px;accent-color:var(--bleu)}
 .check.ok{background:var(--vert-eau)}
+.check-bloc{margin-bottom:10px}.check-bloc .check{margin-bottom:0}
+.valeur{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 16px 14px 66px;font-size:1.1rem}
+.valeur input{font-size:1.15rem;max-width:260px}
 .cat{font-size:.85rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:18px 0 8px}
 .lot{display:flex;gap:18px;align-items:center;justify-content:space-between;background:#fff;border-radius:16px;padding:18px 20px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08);border-left:8px solid var(--orange)}
 .lot.fait{border-left-color:var(--vert)}
