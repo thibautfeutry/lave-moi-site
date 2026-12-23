@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Espace Lave-moi ! · Connexion</title>
+<link rel="icon" href="/assets/logo.png">
+<link rel="stylesheet" href="/espace/assets/espace.css">
+</head>
+<body>
+<main class="login">
+  <img src="/assets/logo.png" alt="Lave-moi !">
+  <div class="card">
+    <!-- Connexion -->
+    <form id="f-login">
+      <h1>Espace connecté</h1>
+      <label for="email">E-mail</label>
+      <input id="email" type="email" autocomplete="username" required>
+      <label for="pw">Mot de passe</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <div class="msg err hidden" data-err></div>
+      <div class="actions"><a href="#" id="l-oubli" class="muted">Mot de passe oublié ?</a><button class="btn">Se connecter</button></div>
+    </form>
+    <!-- Mot de passe oublié -->
+    <form id="f-oubli" class="hidden">
+      <h1>Mot de passe oublié</h1>
+      <p class="muted">Indiquez votre e-mail : vous recevrez un lien pour choisir un nouveau mot de passe.</p>
+      <label for="email2">E-mail</label>
+      <input id="email2" type="email" required>
+      <div class="msg hidden" data-err></div>
+      <div class="actions"><a href="#" id="l-retour" class="muted">Retour</a><button class="btn">Envoyer le lien</button></div>
+    </form>
+    <!-- Choix du mot de passe (invitation ou réinitialisation) -->
+    <form id="f-mdp" class="hidden">
+      <h1 data-titre>Choisir un mot de passe</h1>
+      <p class="muted">10 caractères minimum.</p>
+      <label for="pw1">Nouveau mot de passe</label>
+      <input id="pw1" type="password" autocomplete="new-password" minlength="10" required>
+      <label for="pw2">Confirmer</label>
+      <input id="pw2" type="password" autocomplete="new-password" minlength="10" required>
+      <div class="msg err hidden" data-err></div>
+      <div class="actions"><button class="btn">Valider</button></div>
+    </form>
+  </div>
+  <p class="muted" style="text-align:center"><a href="/">Retour au site</a></p>
+</main>
+<script type="module">
+import { login, acceptInvite, startRecovery, setPassword, requestRecovery, api, token, HOME, $ } from '/espace/assets/espace.js'
+
+const show = (id) => ['f-login', 'f-oubli', 'f-mdp'].forEach((f) => $('#' + f).classList.toggle('hidden', f !== id))
+const err = (form, m, ok = false) => { const e = $('[data-err]', form); e.textContent = m; e.className = 'msg ' + (ok ? 'ok' : 'err') + (m ? '' : ' hidden') }
+const go = async () => { const me = await api('me'); location.href = HOME[me.role] ?? '/espace/' }
+const busy = (form, on) => form.querySelectorAll('button').forEach((b) => (b.disabled = on))
+
+// Jetons transmis dans l'URL par les e-mails Netlify Identity
+const hash = new URLSearchParams(location.hash.slice(1))
+const invite = hash.get('invite_token'), recovery = hash.get('recovery_token'), confirmation = hash.get('confirmation_token')
+history.replaceState(null, '', location.pathname)
+let mode = null
+
+if (invite) { mode = 'invite'; $('[data-titre]').textContent = 'Bienvenue ! Choisissez votre mot de passe'; show('f-mdp') }
+else if (recovery) {
+  mode = 'recovery'; show('f-mdp')
+  startRecovery(recovery).catch((e) => { show('f-login'); err($('#f-login'), 'Lien expiré ou déjà utilisé. ' + e.message) })
+} else if (confirmation) {
+  fetch('/.netlify/identity/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: confirmation, type: 'signup' }) })
+    .then(() => err($('#f-login'), 'Compte confirmé, vous pouvez vous connecter.', true))
+} else {
+  // Déjà connecté ? On va directement à son espace.
+  token().then((t) => t && go()).catch(() => {})
+}
+
+$('#f-login').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = e.target; busy(f, true); err(f, '')
+  try { await login($('#email').value.trim(), $('#pw').value); await go() }
+  catch (x) { err(f, x.message) } finally { busy(f, false) }
+})
+$('#l-oubli').addEventListener('click', (e) => { e.preventDefault(); show('f-oubli') })
+$('#l-retour').addEventListener('click', (e) => { e.preventDefault(); show('f-login') })
+$('#f-oubli').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = e.target; busy(f, true)
+  try { await requestRecovery($('#email2').value.trim()); err(f, 'Si ce compte existe, un e-mail vient de partir.', true) }
+  catch (x) { err(f, x.message) } finally { busy(f, false) }
+})
+$('#f-mdp').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = e.target
+  const p1 = $('#pw1').value, p2 = $('#pw2').value
+  if (p1 !== p2) return err(f, 'Les deux mots de passe ne sont pas identiques.')
+  busy(f, true); err(f, '')
+  try {
+    if (mode === 'invite') await acceptInvite(invite, p1)
+    else await setPassword(p1)
+    await go()
+  } catch (x) { err(f, x.message) } finally { busy(f, false) }
+})
+</script>
+</body>
+</html>

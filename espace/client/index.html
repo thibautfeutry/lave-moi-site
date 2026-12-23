@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Espace Lave-moi ! · Client</title>
+<link rel="icon" href="/assets/logo.png">
+<link rel="stylesheet" href="/espace/assets/espace.css">
+</head>
+<body>
+<header class="topbar">
+  <img src="/assets/logo.png" alt="Lave-moi !"><span class="titre">Espace client</span>
+  <div class="user" data-user></div>
+</header>
+<main class="wrap">
+  <div class="card">
+    <h1 id="titre">Bienvenue</h1>
+    <p id="intro" class="muted"></p>
+  </div>
+  <div class="card">
+    <h2>Bientôt dans votre espace</h2>
+    <ul>
+      <li>Les volumes lavés et expédiés pour vous</li>
+      <li>Le stock de contenants lavés disponibles</li>
+      <li>La demande d'enlèvement en un clic</li>
+      <li>Vos factures</li>
+      <li>Votre rapport d'impact : contenants réemployés, eau et CO₂ économisés</li>
+    </ul>
+    <p>Une question ? <a href="mailto:contact@lave-moi.org">contact@lave-moi.org</a></p>
+  </div>
+</main>
+<script type="module">
+import { guard, $ } from '/espace/assets/espace.js'
+const me = await guard('client')
+if (me.client) { $('#titre').textContent = `Bienvenue, ${me.client.nom}` }
+else { $('#intro').textContent = "Votre compte n'est pas encore rattaché à un client : contactez Lave-moi." }
+</script>
+</body>
+</html>
