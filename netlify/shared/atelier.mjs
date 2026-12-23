@@ -22,7 +22,17 @@ export const isoDate = (d) => (typeof d === 'string' ? d.slice(0, 10)
   : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
 const numeroLot = (date, code) => `${date.slice(2, 4)}${date.slice(5, 7)}${date.slice(8, 10)}-${code}-01`
 
+const fr = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
+const MOTIFS_MAX = 500
+
 export function atelierRoutes(sql, log) {
+  // Historique du planning : chaque création, modification, report et réalisation de lot.
+  // Les actions de l'atelier restent « non vues » tant qu'un admin ne les a pas consultées.
+  const hist = (lot, user, action, detail, motif = null) =>
+    sql`INSERT INTO lots_historique (lot_id, numero, article_code, date_lot, par, role, action, detail, motif, vu)
+        VALUES (${lot.id}, ${lot.numero}, ${lot.article_code}, ${isoDate(lot.date_lot)}, ${user.email}, ${user.role},
+                ${action}, ${detail}, ${motif}, ${user.role !== 'esat'})`
+
   // Points du jour : ceux de tous les jours, plus ceux liés à un contenant lavé ce jour-là (ex. rondelle Ecocup).
   async function checklistDuJour(jour) {
     const [items, val] = await Promise.all([
@@ -83,7 +93,10 @@ export function atelierRoutes(sql, log) {
     await requireUser(['esat', 'admin'])
     const from = dateParam(url.searchParams.get('from') ?? today(), 'début')
     const to = dateParam(url.searchParams.get('to') ?? from, 'fin')
-    return json(await sql`SELECT l.*, a.libelle AS article_libelle FROM lots l JOIN articles a ON a.code = l.article_code
+    return json(await sql`SELECT l.*, a.libelle AS article_libelle,
+        (SELECT h.detail || COALESCE(' · ' || h.motif, '') FROM lots_historique h
+          WHERE h.lot_id = l.id AND h.role = 'esat' AND h.action = 'report' ORDER BY h.quand DESC LIMIT 1) AS report_atelier
+      FROM lots l JOIN articles a ON a.code = l.article_code
       WHERE l.date_lot BETWEEN ${from} AND ${to} ORDER BY l.date_lot, l.article_code`)
   }
 
@@ -103,6 +116,7 @@ export function atelierRoutes(sql, log) {
               ${str(b.programme_code, 10) ?? art.programme_code}, ${entier(b.qte_prevue, 'Quantité prévue')}, ${str(b.commentaire, 2000)})
       RETURNING *`
     await log(user, 'create', 'lot', rows[0].numero, rows[0])
+    await hist(rows[0], user, 'creation', `Lot ${code} ${user.role === 'esat' ? 'non prévu ajouté' : 'planifié'} le ${fr(d)}${rows[0].qte_prevue != null ? ` (${rows[0].qte_prevue} prévus)` : ''}`)
     return json(rows[0], 201)
   }
 
@@ -123,7 +137,55 @@ export function atelierRoutes(sql, log) {
         statut = ${statut}, commentaire = ${str(b.commentaire, 2000)}, updated_at = now()
       WHERE id = ${id} RETURNING *`
     await log(user, 'update', 'lot', rows[0].numero, rows[0])
+    const n = rows[0], diffs = []
+    const avantD = isoDate(lot.date_lot)
+    if (avantD !== dIso) diffs.push(`date ${fr(avantD)} → ${fr(dIso)}`)
+    if (lot.qte_prevue !== n.qte_prevue) diffs.push(`prévu ${lot.qte_prevue ?? '?'} → ${n.qte_prevue ?? '?'}`)
+    if (lot.statut !== n.statut) diffs.push(`statut ${lot.statut} → ${n.statut}`)
+    if (lot.qte_realisee !== n.qte_realisee) diffs.push(`lavés ${lot.qte_realisee ?? '–'} → ${n.qte_realisee ?? '–'}`)
+    if (lot.programme_code !== n.programme_code) diffs.push(`programme ${lot.programme_code ?? '–'} → ${n.programme_code ?? '–'}`)
+    if (diffs.length) await hist(n, user, n.statut === 'annule' && lot.statut !== 'annule' ? 'annulation' : avantD !== dIso ? 'report' : 'modification',
+      `Lot ${n.article_code} : ${diffs.join(', ')}`)
     return json(rows[0])
+  }
+
+  // Report d'un ordre de production à une autre date (atelier ou admin), avec motif obligatoire pour l'atelier.
+  async function reporterLot(req, id) {
+    const user = await requireUser(['esat', 'admin'])
+    const b = await readJson(req)
+    const lot = (await sql`SELECT * FROM lots WHERE id = ${id}`)[0]
+    if (!lot) throw new HttpError(404, 'Lot introuvable.')
+    if (lot.statut !== 'prevu') throw new HttpError(409, 'Seul un lot prévu (non réalisé, non annulé) peut être décalé.')
+    const d = dateParam(b.date_lot, 'nouvelle date')
+    const avant = isoDate(lot.date_lot)
+    if (d === avant) throw new HttpError(400, 'Choisissez une autre date.')
+    if (user.role === 'esat' && d < today()) throw new HttpError(403, "L'atelier ne peut pas décaler un lot dans le passé.")
+    const motif = str(b.motif, MOTIFS_MAX)
+    if (user.role === 'esat' && !motif) throw new HttpError(400, 'Indiquez la raison du décalage.')
+    const conflit = await sql`SELECT 1 FROM lots WHERE date_lot = ${d} AND article_code = ${lot.article_code} AND id <> ${id}`
+    if (conflit.length) throw new HttpError(409, `Il y a déjà un lot ${lot.article_code} le ${fr(d)}. Choisissez une autre date ou demandez à Lave-moi de regrouper.`)
+    const rows = await sql`UPDATE lots SET date_lot = ${d}, numero = ${numeroLot(d, lot.article_code)}, updated_at = now()
+      WHERE id = ${id} RETURNING *`
+    await log(user, 'report', 'lot', rows[0].numero, { de: avant, a: d, motif })
+    await hist(rows[0], user, 'report', `Lot ${lot.article_code} décalé du ${fr(avant)} au ${fr(d)}`, motif)
+    return json(rows[0])
+  }
+
+  // ---------- Historique du planning (admin) ----------
+  async function historique(url) {
+    await requireUser(['admin'])
+    const nonVus = url.searchParams.get('non_vus') === '1'
+    const rows = nonVus
+      ? await sql`SELECT * FROM lots_historique WHERE NOT vu ORDER BY quand DESC`
+      : await sql`SELECT * FROM lots_historique ORDER BY quand DESC LIMIT 300`
+    const [{ n }] = await sql`SELECT count(*)::int AS n FROM lots_historique WHERE NOT vu`
+    return json({ non_vus: n, lignes: rows })
+  }
+  async function marquerVu() {
+    const user = await requireUser(['admin'])
+    const r = await sql`UPDATE lots_historique SET vu = true WHERE NOT vu RETURNING id`
+    await log(user, 'update', 'planning_historique', 'vu', { n: r.length })
+    return json({ ok: true, n: r.length })
   }
 
   // Saisie du réalisé (atelier ou admin).
@@ -145,13 +207,16 @@ export function atelierRoutes(sql, log) {
         statut = 'fait', realise_le = now(), realise_par = ${user.email}, updated_at = now()
       WHERE id = ${id} RETURNING *`
     await log(user, 'realise', 'lot', rows[0].numero, { qte_realisee: q, nb_rebuts: reb, nb_preleves: prel, moniteur: rows[0].moniteur })
+    const ecart = lot.qte_prevue != null ? ` pour ${lot.qte_prevue} prévus (écart ${q - lot.qte_prevue >= 0 ? '+' : ''}${q - lot.qte_prevue})` : ''
+    await hist(rows[0], user, 'realisation', `Lot ${lot.article_code} ${lot.statut === 'fait' ? 'corrigé' : 'réalisé'} : ${q} lavés${ecart}, ${reb} rebuts, ${prel} prélevés`)
     return json(rows[0])
   }
 
   async function deleteLot(id) {
     const user = await requireUser(['admin'])
-    const rows = await sql`DELETE FROM lots WHERE id = ${id} AND statut <> 'fait' RETURNING numero`
+    const rows = await sql`DELETE FROM lots WHERE id = ${id} AND statut <> 'fait' RETURNING *`
     if (!rows[0]) throw new HttpError(409, 'Lot introuvable ou déjà réalisé (passez-le en « annulé » si besoin).')
+    await hist({ ...rows[0], id: null }, user, 'suppression', `Lot ${rows[0].article_code} du ${fr(isoDate(rows[0].date_lot))} supprimé`)
     await log(user, 'delete', 'lot', rows[0].numero)
     return json({ ok: true })
   }
@@ -236,6 +301,9 @@ export function atelierRoutes(sql, log) {
     ['POST', ['lots'], (req) => createLot(req)],
     ['PUT', ['lots', N], (req, url, p) => updateLot(req, Number(p[1]))],
     ['POST', ['lots', N, 'realisation'], (req, url, p) => realiserLot(req, Number(p[1]))],
+    ['POST', ['lots', N, 'report'], (req, url, p) => reporterLot(req, Number(p[1]))],
+    ['GET', ['planning', 'historique'], (req, url) => historique(url)],
+    ['POST', ['planning', 'historique', 'vu'], () => marquerVu()],
     ['DELETE', ['lots', N], (req, url, p) => deleteLot(Number(p[1]))],
     ['GET', ['expeditions'], (req, url) => listExpeditions(url)],
     ['POST', ['expeditions'], (req) => createExpedition(req)],
